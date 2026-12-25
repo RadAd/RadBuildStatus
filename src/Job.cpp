@@ -17,6 +17,16 @@ namespace
         return a.is_null() ? def : a.get<std::string>();
     }
 
+    // JSON is always UTF-8, whatever the current locale
+    std::wstring FromUtf8(const std::string& s)
+    {
+        const int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        std::wstring ret(len, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &ret[0], len);
+        return ret;
+    }
+
+    // Note: use json::at to read the values, as operator[] is undefined for a missing key or index
     std::string LoadUrl(LPCTSTR strUrl, const std::map<std::tstring, std::tstring>& headers = {})
     {
         std::tstring strHeader;
@@ -109,53 +119,53 @@ std::vector<Job> GetJobs(const Service& s)
 
             const json data = json::parse(str);
 
-            for (const auto& job : data["jobs"])
+            for (const auto& job : data.at("jobs"))
             {
                 Job j = {};
                 j.iGroupId = s.iGroupId;
                 try
                 {
-                    j.name = s2t(job["name"].get<std::string>());
+                    j.name = FromUtf8(job.at("name").get<std::string>());
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
-                }
-                try
-                {
-                    j.url = s2t(job["url"].get<std::string>());
-                }
-                catch (const json::exception& e)
-                {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
                 try
                 {
-                    const json lastbuild = job["lastBuild"];
+                    j.url = FromUtf8(job.at("url").get<std::string>());
+                }
+                catch (const std::exception& e)
+                {
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
+                }
+                try
+                {
+                    const json lastbuild = job.at("lastBuild");
                     if (!lastbuild.is_null())
                     {
                         try
                         {
-                            j.status = s2t(get_or(lastbuild["result"], "PROCESS"));
+                            j.status = FromUtf8(get_or(lastbuild.at("result"), "PROCESS"));
                         }
-                        catch (const json::exception& e)
+                        catch (const std::exception& e)
                         {
-                            RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                            RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                         }
                         try
                         {
-                            const SYSTEMTIME timestamp_utc = ConvertFromUnixTime(lastbuild["timestamp"]);
+                            const SYSTEMTIME timestamp_utc = ConvertFromUnixTime(lastbuild.at("timestamp"));
                             CHECK_LE_THROW(SystemTimeToTzSpecificLocalTime(nullptr, &timestamp_utc, &j.timestamp));
                         }
-                        catch (const json::exception& e)
+                        catch (const std::exception& e)
                         {
-                            RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                            RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                         }
                     }
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
                 j.iIcon = IDI_ICON_INFO;
                 if (j.status == TEXT("SUCCESS"))
@@ -182,42 +192,45 @@ std::vector<Job> GetJobs(const Service& s)
 
             const json data = json::parse(str);
 
+            if (!data.is_array())
+                throw std::runtime_error("Unexpected response");
+
             for (const auto& job : data)
             {
                 Job j = {};
                 j.iGroupId = s.iGroupId;
                 try
                 {
-                    j.name = s2t(job["ref"].get<std::string>());
+                    j.name = FromUtf8(job.at("ref").get<std::string>());
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
-                }
-                try
-                {
-                    j.url = s2t(job["web_url"].get<std::string>());
-                }
-                catch (const json::exception& e)
-                {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
                 try
                 {
-                    j.status = s2t(job["status"].get<std::string>());
+                    j.url = FromUtf8(job.at("web_url").get<std::string>());
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
                 try
                 {
-                    const SYSTEMTIME timestamp_utc = ConvertFromISO8601(job["updated_at"]);
+                    j.status = FromUtf8(job.at("status").get<std::string>());
+                }
+                catch (const std::exception& e)
+                {
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
+                }
+                try
+                {
+                    const SYSTEMTIME timestamp_utc = ConvertFromISO8601(job.at("updated_at"));
                     CHECK_LE_THROW(SystemTimeToTzSpecificLocalTime(nullptr, &timestamp_utc, &j.timestamp));
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
 
                 j.iIcon = IDI_ICON_INFO;
@@ -248,44 +261,47 @@ std::vector<Job> GetJobs(const Service& s)
 
             const json data = json::parse(str);
 
+            if (!data.is_array())
+                throw std::runtime_error("Unexpected response");
+
             for (const auto& job : data)
             {
                 Job j = {};
                 j.iGroupId = s.iGroupId;
                 try
                 {
-                    j.name = s2t(job["name"].get<std::string>());
+                    j.name = FromUtf8(job.at("name").get<std::string>());
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
                 try
                 {
-                    const std::tstring accountName = s2t(job["accountName"].get<std::string>());
-                    const std::tstring slug = s2t(job["slug"].get<std::string>());
+                    const std::tstring accountName = FromUtf8(job.at("accountName").get<std::string>());
+                    const std::tstring slug = FromUtf8(job.at("slug").get<std::string>());
                     j.url = TEXT("https://ci.appveyor.com/project/") + accountName + TEXT("/") + slug;
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
                 try
                 {
-                    j.status = s2t(job["builds"][0]["status"].get<std::string>());
+                    j.status = FromUtf8(job.at("builds").at(0).at("status").get<std::string>());
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
                 try
                 {
-                    const SYSTEMTIME timestamp_utc = ConvertFromISO8601(job["builds"][0]["committed"]);
+                    const SYSTEMTIME timestamp_utc = ConvertFromISO8601(job.at("builds").at(0).at("committed"));
                     CHECK_LE_THROW(SystemTimeToTzSpecificLocalTime(nullptr, &timestamp_utc, &j.timestamp));
                 }
-                catch (const json::exception& e)
+                catch (const std::exception& e)
                 {
-                    RadLogA(LogLevel::LOG_WARN, e.what(), SRC_LOC_A);
+                    RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
                 }
                 j.iIcon = IDI_ICON_INFO;
                 if (j.status == TEXT("success"))
