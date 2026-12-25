@@ -78,7 +78,7 @@
       <AdditionalOptions>%(AdditionalOptions) /bigobj</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>Comctl32.lib;dwmapi.lib;gdi32.lib;shell32.lib;shlwapi.lib;wininet.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Comctl32.lib;dwmapi.lib;gdi32.lib;crypt32.lib;shell32.lib;shlwapi.lib;wininet.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Image>
       <!-- Embedded by RadBuildStatus.rc -->

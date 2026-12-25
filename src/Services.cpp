@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <shlwapi.h>
+#include <wincrypt.h>
 
 #include "Rad/MemoryPlus.h"
+#include "Rad/Log.h"
 #include "Rad/WinError.h"
 
 namespace
@@ -36,6 +38,64 @@ namespace
         }
     }
 
+    // Encrypted so that only this user on this computer can read it. An empty value is removed.
+    void SetSecret(HKEY hKey, LPCWSTR name, const std::wstring& value)
+    {
+        if (value.empty())
+        {
+            SetString(hKey, name, value);
+            return;
+        }
+
+        DATA_BLOB in = { static_cast<DWORD>(value.size() * sizeof(WCHAR)), reinterpret_cast<BYTE*>(const_cast<WCHAR*>(value.data())) };
+        DATA_BLOB out = {};
+        if (!CryptProtectData(&in, L"RadBuildStatus", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
+            throw_win32_error(GetLastError(), "Encrypt token");
+        const LSTATUS status = RegSetValueEx(hKey, name, 0, REG_BINARY, out.pbData, out.cbData);
+        LocalFree(out.pbData);
+        Check(status, "Write token");
+    }
+
+    std::wstring GetSecret(HKEY hKey, LPCWSTR name)
+    {
+        // Older versions didn't encrypt it, and it may have been added by hand
+        const std::wstring plain = RegGetString(hKey, name, L"");
+        if (!plain.empty())
+        {
+            try
+            {
+                auto hKeyWrite = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
+                Check(RegOpenKeyEx(hKey, nullptr, 0, KEY_SET_VALUE, OutPtr(hKeyWrite)), "Open service");
+                SetSecret(hKeyWrite.get(), name, plain);
+            }
+            catch (const std::exception& e)
+            {
+                RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);  // Still usable as it is
+            }
+            return plain;
+        }
+
+        DWORD len = 0;
+        if (RegGetValue(hKey, nullptr, name, RRF_RT_REG_BINARY, nullptr, nullptr, &len) != ERROR_SUCCESS || len == 0)
+            return {};
+        std::vector<BYTE> data(len);
+        if (RegGetValue(hKey, nullptr, name, RRF_RT_REG_BINARY, nullptr, data.data(), &len) != ERROR_SUCCESS)
+            return {};
+
+        DATA_BLOB in = { len, data.data() };
+        DATA_BLOB out = {};
+        if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
+        {
+            // From another user or computer
+            RadLog(LogLevel::LOG_DEBUG, L"Unable to decrypt token", SRC_LOC);
+            return {};
+        }
+        const std::wstring value(reinterpret_cast<const WCHAR*>(out.pbData), out.cbData / sizeof(WCHAR));
+        SecureZeroMemory(out.pbData, out.cbData);
+        LocalFree(out.pbData);
+        return value;
+    }
+
     bool IsSame(const Service& a, const Service& b)
     {
         return a.name == b.name && a.type == b.type && a.url == b.url
@@ -57,9 +117,9 @@ namespace
 
         // Credentials first, so that they are never left with another type of service
         if (all || old.authorization != s.authorization)
-            SetString(hKey.get(), L"authorization", s.authorization);
+            SetSecret(hKey.get(), L"authorization", s.authorization);
         if (all || old.token != s.token)
-            SetString(hKey.get(), L"token", s.token);
+            SetSecret(hKey.get(), L"token", s.token);
         if (all || old.name != s.name)
             SetString(hKey.get(), L"name", s.name);
         if (all || old.url != s.url)
@@ -110,8 +170,8 @@ std::vector<Service> LoadServices()
                 s.type = t.type;
         }
         s.url = RegGetString(hKeyService.get(), L"url", L"");
-        s.authorization = RegGetString(hKeyService.get(), L"authorization", L"");
-        s.token = RegGetString(hKeyService.get(), L"token", L"");
+        s.authorization = GetSecret(hKeyService.get(), L"authorization");
+        s.token = GetSecret(hKeyService.get(), L"token");
         s.days = RegGetDWORD(hKeyService.get(), L"days", DEFAULT_DAYS);
         services.push_back(s);
     }
