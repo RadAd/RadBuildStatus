@@ -188,6 +188,16 @@ namespace winrt::RadBuildStatus::implementation
         });
         m_timer.Start();
 
+        // Collects the changes from services that finish loading at about the same time
+        m_notifyTimer = DispatcherQueue().CreateTimer();
+        m_notifyTimer.Interval(std::chrono::seconds(3));
+        m_notifyTimer.IsRepeating(false);
+        m_notifyTimer.Tick([weak = get_weak()](auto&&, auto&&)
+        {
+            if (const auto self = weak.get())
+                self->NotifyChanges();
+        });
+
         Refresh();
     }
 
@@ -204,6 +214,13 @@ namespace winrt::RadBuildStatus::implementation
             {
             case NIN_POPUPOPEN:
                 self->DispatcherQueue().TryEnqueue([strong = self->get_strong()] { strong->ShowTip(); });
+                break;
+            case NIN_BALLOONUSERCLICK:
+                self->DispatcherQueue().TryEnqueue([strong = self->get_strong()] { strong->OnNotificationClick(); });
+                break;
+            case NIN_BALLOONTIMEOUT:
+            case NIN_BALLOONHIDE:
+                self->m_notifyTime = 0;
                 break;
             case NIN_POPUPCLOSE:
                 self->DispatcherQueue().TryEnqueue([strong = self->get_strong()] { strong->HideTip(); });
@@ -236,6 +253,7 @@ namespace winrt::RadBuildStatus::implementation
         case WM_DESTROY:
             self->m_closed = true;
             self->m_timer.Stop();
+            self->m_notifyTimer.Stop();
             self->SavePosition();
             break;
 
@@ -297,9 +315,11 @@ namespace winrt::RadBuildStatus::implementation
         const auto oldGroups = std::move(m_groups);
         const std::vector<Job> oldJobs = std::move(m_jobs);
         const std::set<JobId> oldIgnored = std::move(m_ignored);
+        const std::map<JobId, DWORD> oldResults = std::move(m_results);
         m_groups.clear();
         m_jobs.clear();
         m_ignored.clear();
+        m_results.clear();
 
         m_services = LoadServices();
         const auto groups = single_threaded_observable_vector<IInspectable>();
@@ -309,7 +329,12 @@ namespace winrt::RadBuildStatus::implementation
             const auto group = make_self<JobGroup>(hstring(s.name));
 
             const auto old = std::find_if(oldServices.begin(), oldServices.end(), [&s](const Service& o) { return o.key == s.key; });
-            if (old != oldServices.end() && old->type == s.type && old->url == s.url)
+            if (old == oldServices.end())
+            {
+                for (const std::wstring& name : LoadIgnored(s.key))
+                    m_ignored.insert({ name, s.iGroupId });
+            }
+            else if (old->type == s.type && old->url == s.url)
             {
                 if (oldGroups[old->iGroupId]->IsCollapsed())
                     group->ToggleCollapsed();
@@ -326,7 +351,14 @@ namespace winrt::RadBuildStatus::implementation
                     if (id.second == old->iGroupId)
                         m_ignored.insert({ id.first, s.iGroupId });
                 }
+                for (const auto& r : oldResults)
+                {
+                    if (r.first.second == old->iGroupId)
+                        m_results[{ r.first.first, s.iGroupId }] = r.second;
+                }
             }
+            else
+                SaveIgnored(s.key, {}); // It has different jobs now
 
             m_groups.push_back(group);
             groups.Append(*group);
@@ -511,11 +543,109 @@ namespace winrt::RadBuildStatus::implementation
 
             if (m_refreshing.empty())
                 RefreshProgress().Visibility(Visibility::Collapsed);
+            FindChanges(jobs);
             m_jobs.erase(std::remove_if(m_jobs.begin(), m_jobs.end(), [group](const Job& j) { return j.iGroupId == group; }), m_jobs.end());
             m_jobs.insert(m_jobs.end(), jobs.begin(), jobs.end());
             UpdateList();
             UpdateIcon();
         });
+    }
+
+    // Look for builds that have failed or been fixed since the last refresh
+    void MainWindow::FindChanges(const std::vector<Job>& jobs)
+    {
+        // There may be several builds with the same name, newest first
+        std::map<JobId, const Job*> latest; // Finished, or null
+        for (const Job& j : jobs)
+        {
+            if (j.iIcon == IDI_MAIN)
+                continue;
+            const Job*& finished = latest[GetId(j)];
+            if (!finished && (j.iIcon == IDI_ICON_OK || j.iIcon == IDI_ICON_ERROR))
+                finished = &j;
+        }
+
+        for (const auto& it : latest)
+        {
+            const Job* const j = it.second;
+            const auto known = m_results.find(it.first);
+            if (known == m_results.end())
+            {
+                m_results[it.first] = j ? j->iIcon : 0; // It could have been like this for a while
+                continue;
+            }
+            if (!j || known->second == j->iIcon)
+                continue;
+
+            const DWORD old = known->second;
+            known->second = j->iIcon;
+            const bool failed = j->iIcon == IDI_ICON_ERROR;
+            if ((failed || old == IDI_ICON_ERROR) && !IsIgnored(*j))
+                m_changes.push_back({ failed, std::wstring(m_groups[j->iGroupId]->Name()) + L": " + j->name, j->url });
+        }
+
+        if (!m_changes.empty() && !m_notifyTimer.IsRunning())
+            m_notifyTimer.Start();
+    }
+
+    void MainWindow::NotifyChanges()
+    {
+        const std::vector<Change> changes = std::move(m_changes);
+        m_changes.clear();
+        if (m_closed || changes.empty())
+            return;
+
+        const int count = static_cast<int>(changes.size());
+        const int failed = static_cast<int>(std::count_if(changes.begin(), changes.end(), [](const Change& c) { return c.failed; }));
+
+        std::wstring title;
+        if (count == 1)
+            title = failed ? L"Build failed" : L"Build fixed";
+        else if (failed == count)
+            title = Format(L"%d builds failed", failed);
+        else if (failed == 0)
+            title = Format(L"%d builds fixed", count);
+        else
+            title = Format(L"%d failed, %d fixed", failed, count - failed);
+
+        // There is only room for 255 characters
+        constexpr int MAX_LINES = 4;
+        constexpr size_t MAX_LENGTH = 55;
+        std::wstring text;
+        int lines = 0;
+        for (const bool showFailed : { true, false })
+        {
+            for (const Change& c : changes)
+            {
+                if (c.failed != showFailed || lines == MAX_LINES)
+                    continue;
+                std::wstring line = failed > 0 && failed < count ? (c.failed ? L"Failed: " : L"Fixed: ") + c.name : c.name;
+                if (count > 1 && line.size() > MAX_LENGTH)
+                    line = line.substr(0, MAX_LENGTH - 1) + L"\u2026";
+                text += (lines++ > 0 ? L"\n" : L"") + line;
+            }
+        }
+        if (count > lines)
+            text += Format(L"\nand %d more", count - lines);
+
+        // A click doesn't say which notification it was for, so if the last one could still be there show the list instead
+        const ULONGLONG now = GetTickCount64();
+        const bool onlyOne = m_notifyTime == 0 || now - m_notifyTime > 30 * 1000;
+        m_notifyUrl = count == 1 && onlyOne ? changes.front().url : L"";
+        m_notifyTime = now;
+
+        m_trayIcon.Notify(title.c_str(), text.c_str(), LoadIconImage(GetInstance(), MAKEINTRESOURCE(failed > 0 ? IDI_ICON_ERROR : IDI_ICON_OK), ICON_BIG));
+    }
+
+    void MainWindow::OnNotificationClick()
+    {
+        m_notifyTime = 0;
+        if (m_closed)
+            return;
+        if (m_notifyUrl.empty())
+            ShowMain();
+        else
+            OpenUrl(m_notifyUrl);
     }
 
     void MainWindow::UpdateList()
@@ -796,6 +926,18 @@ namespace winrt::RadBuildStatus::implementation
                 m_ignored.insert(GetId(j));
             else
                 m_ignored.erase(GetId(j));
+
+            // Errors are only ignored until the app is closed, so that later ones aren't hidden
+            if (j.iIcon != IDI_MAIN)
+            {
+                const std::wstring& key = m_services[j.iGroupId].key;
+                std::set<std::wstring> names = LoadIgnored(key);
+                if (ignore)
+                    names.insert(j.name);
+                else
+                    names.erase(j.name);
+                SaveIgnored(key, names);
+            }
         }
         m_ignoreChanged = true; // Continued in ItemMenu_Closed
     }

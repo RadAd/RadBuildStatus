@@ -16,6 +16,8 @@ public:
     void SetTitle(LPCTSTR strTitle) { m_strTitle = strTitle; }
 
     void Update();
+    // Clicking it sends NIN_BALLOONUSERCLICK
+    void Notify(LPCTSTR strTitle, LPCTSTR strText, HICON hIcon);
 
 private:
     HWND m_hWnd;

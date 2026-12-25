@@ -121,6 +121,36 @@ std::vector<Service> LoadServices()
     return services;
 }
 
+std::set<std::wstring> LoadIgnored(const std::wstring& key)
+{
+    auto hKey = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
+    RegOpenKey(HKEY_CURRENT_USER, (std::wstring(REG_KEY) + L"\\Services\\" + key).c_str(), OutPtr(hKey));
+    if (!hKey)
+        return {};
+    const std::vector<std::wstring> names = RegGetStrings(hKey.get(), L"ignored");
+    return { names.begin(), names.end() };
+}
+
+void SaveIgnored(const std::wstring& key, const std::set<std::wstring>& names)
+{
+    // Not created, as the service may have been removed
+    auto hKey = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
+    RegOpenKeyEx(HKEY_CURRENT_USER, (std::wstring(REG_KEY) + L"\\Services\\" + key).c_str(), 0, KEY_SET_VALUE, OutPtr(hKey));
+    if (!hKey)
+        return;
+
+    std::wstring value;
+    for (const std::wstring& name : names)
+    {
+        if (!name.empty())  // Would end the list
+            value.append(name.c_str(), name.size() + 1);
+    }
+    if (value.empty())
+        RegDeleteValue(hKey.get(), L"ignored");
+    else
+        RegSetValueEx(hKey.get(), L"ignored", 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(value.c_str()), static_cast<DWORD>((value.size() + 1) * sizeof(WCHAR)));
+}
+
 void SaveServices(std::vector<Service>& original, std::vector<Service>& services)
 {
     auto hKeyServices = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);

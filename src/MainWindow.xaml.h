@@ -51,6 +51,9 @@ namespace winrt::RadBuildStatus::implementation
         void ShowSettings();
         void Refresh();
         fire_and_forget RefreshService(Service service);
+        void FindChanges(const std::vector<Job>& jobs);
+        void NotifyChanges();
+        void OnNotificationClick();
         void UpdateList();
         void UpdateIcon();
         void UpdateHeaders();
@@ -71,6 +74,17 @@ namespace winrt::RadBuildStatus::implementation
         std::vector<Service> m_services;
         std::vector<Job> m_jobs;
         std::set<JobId> m_ignored;
+        std::map<JobId, DWORD> m_results;   // Icon of the last finished build, or 0 if there hasn't been one
+
+        struct Change
+        {
+            bool failed;    // Otherwise fixed
+            std::wstring name;
+            std::wstring url;
+        };
+        std::vector<Change> m_changes;  // Not notified yet
+        std::wstring m_notifyUrl;       // Opened by clicking the notification, or empty to show the list
+        ULONGLONG m_notifyTime = 0;     // When the notification on screen was shown, or 0
         std::vector<com_ptr<JobGroup>> m_groups;
         std::map<DWORD, Microsoft::UI::Xaml::Media::ImageSource> m_icons;
         SortColumn m_sortColumn = SortColumn::NONE;
@@ -82,6 +96,7 @@ namespace winrt::RadBuildStatus::implementation
         Microsoft::UI::Xaml::Window m_tip{ nullptr };
         Microsoft::UI::Xaml::Window m_settings{ nullptr };
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_timer{ nullptr };
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_notifyTimer{ nullptr };
     };
 }
 

@@ -12,6 +12,19 @@ void TrayIconHandler::Update()
     AddTrayIcon(NIM_MODIFY);
 }
 
+void TrayIconHandler::Notify(LPCTSTR strTitle, LPCTSTR strText, HICON hIcon)
+{
+    NOTIFYICONDATA nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = m_hWnd;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+    nid.hBalloonIcon = hIcon;
+    wcsncpy_s(nid.szInfoTitle, strTitle, _TRUNCATE);
+    wcsncpy_s(nid.szInfo, strText, _TRUNCATE);
+    Shell_NotifyIcon(NIM_MODIFY, &nid);
+}
+
 void TrayIconHandler::HandleMessage(const HWND hWnd, const UINT uMsg, const WPARAM wParam, const LPARAM lParam)
 {
     m_hWnd = hWnd;

@@ -36,6 +36,8 @@ Requires Windows 10 1809 or later and the [Windows App Runtime 2](https://learn.
 Add services with **Settings...** in the menu of the notification icon or the list.
 They are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services`, including tokens, which are not encrypted.
 
+A notification is shown when a build fails or is fixed. Click it to open the build. To stop them for a build, right click it in the list and choose **Ignore**.
+
 ### GitHub Actions
 In Settings, add a service of type GitHub Actions. Its registry values are:
 
