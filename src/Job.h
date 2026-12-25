@@ -10,6 +10,7 @@ enum class ServiceType
     JENKINS,
     GITLAB,
     APPVEYOR,
+    GITHUB,
 };
 
 struct Job
@@ -29,6 +30,7 @@ struct Service
     std::tstring url;
     std::tstring authorization;
     std::tstring token;
+    int days;   // GitHub only: skip repositories with nothing pushed for this long
 
     int iGroupId;
 };

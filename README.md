@@ -31,3 +31,18 @@ Requires Windows 10 1809 or later and the [Windows App Runtime 2](https://learn.
  + Jenkins
  + Gitlab
  + Appveyor
+ + GitHub Actions
+
+### GitHub Actions
+Add a key under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services` with these values:
+
+| Name | Type | Value |
+|---|---|---|
+| `type` | String | `github` |
+| `name` | String | Title to show |
+| `url` | String | `https://api.github.com/users/NAME/repos` for a user's public repositories, `https://api.github.com/orgs/NAME/repos` for an organisation, or `https://api.github.com/user/repos` for everything the token can access |
+| `token` | String | Personal access token with read access to Actions. Optional for public repositories |
+| `days` | DWORD | Skip repositories with nothing pushed for this many days. Optional, default 90 |
+
+It shows the latest run of each workflow on each branch, for the 100 most recently pushed repositories.
+Without a token GitHub only allows 60 requests an hour, so a repository that has no new pushes or active runs is only checked hourly.

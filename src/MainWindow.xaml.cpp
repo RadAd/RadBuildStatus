@@ -335,9 +335,12 @@ namespace winrt::RadBuildStatus::implementation
                         s.type = ServiceType::GITLAB;
                     else if (type == L"appveyor")
                         s.type = ServiceType::APPVEYOR;
+                    else if (type == L"github")
+                        s.type = ServiceType::GITHUB;
                     s.url = RegGetString(hKeyService.get(), L"url", L"");
                     s.authorization = RegGetString(hKeyService.get(), L"authorization", L"");
                     s.token = RegGetString(hKeyService.get(), L"token", L"");
+                    s.days = RegGetDWORD(hKeyService.get(), L"days", 90);
                     m_services.push_back(s);
                 }
             }

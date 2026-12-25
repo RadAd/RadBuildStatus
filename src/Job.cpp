@@ -1,5 +1,8 @@
 #include "Job.h"
 #include <wininet.h>
+#include <algorithm>
+#include <map>
+#include <set>
 #include <nlohmann/json.hpp>
 #include "..\resource.h"
 #include "Rad/Log.h"
@@ -11,6 +14,12 @@ using json = nlohmann::json;
 
 namespace
 {
+
+    struct HttpError : public std::runtime_error
+    {
+        HttpError(const std::string& msg, bool limited) : std::runtime_error(msg), limited(limited) {}
+        bool limited;   // Too many requests
+    };
 
     std::string get_or(const json& a, const std::string& def)
     {
@@ -49,7 +58,10 @@ namespace
                 DWORD len = ARRAYSIZE(buf);
                 CHECK_LE_THROW(HttpQueryInfo(hURL.get(), HTTP_QUERY_STATUS_TEXT, buf, &len, nullptr));
                 //RadLog(LogLevel::LOG_ERROR, Format(TEXT("%d: %s"), status, buf), SRC_LOC);
-                throw std::runtime_error(Format("%d: %S", status, buf));    // TODO Use a wstring exception. Here we are converting bu(WCHAR) to Format(ASCII).
+                TCHAR remaining[32] = TEXT("X-RateLimit-Remaining");    // In: header name, out: value
+                DWORD remaininglen = sizeof(remaining);
+                const bool limited = status == 429 || (HttpQueryInfo(hURL.get(), HTTP_QUERY_CUSTOM, remaining, &remaininglen, nullptr) && std::tstring(remaining) == TEXT("0"));
+                throw HttpError(Format("%d: %S", status, buf), limited);    // TODO Use a wstring exception. Here we are converting bu(WCHAR) to Format(ASCII).
             }
             else
             {
@@ -101,6 +113,171 @@ namespace
         SYSTEMTIME timestamp_utc = {};
         CHECK_LE_THROW(FileTimeToSystemTime(&ft, &timestamp_utc));
         return timestamp_utc;
+    }
+
+    ULONGLONG ToTicks(const SYSTEMTIME& st)
+    {
+        FILETIME ft = {};
+        SystemTimeToFileTime(&st, &ft);
+        return ULARGE_INTEGER{ ft.dwLowDateTime, ft.dwHighDateTime }.QuadPart;
+    }
+
+    constexpr ULONGLONG TICKS_PER_MINUTE = 60ULL * 10000000;
+
+    // Age in minutes of a UTC time
+    ULONGLONG GetAge(const SYSTEMTIME& timestamp_utc)
+    {
+        SYSTEMTIME now = {};
+        GetSystemTime(&now);
+        const ULONGLONG n = ToTicks(now);
+        const ULONGLONG t = ToTicks(timestamp_utc);
+        return n > t ? (n - t) / TICKS_PER_MINUTE : 0;
+    }
+
+    DWORD GetGitHubIcon(const std::string& status)
+    {
+        if (status == "success")
+            return IDI_ICON_OK;
+        else if (status == "failure" || status == "timed_out" || status == "startup_failure")
+            return IDI_ICON_ERROR;
+        else if (status == "in_progress")
+            return IDI_ICON_RUN;
+        else if (status == "queued" || status == "waiting" || status == "pending" || status == "requested")
+            return IDI_ICON_PENDING;
+        else if (status == "cancelled")
+            return IDI_ICON_CANCELLED;
+        else
+            return IDI_ICON_INFO;
+    }
+
+    // The latest run of each workflow on each branch
+    std::vector<Job> GetGitHubRuns(const Service& s, const json& repo, const std::map<std::tstring, std::tstring>& headers)
+    {
+        const std::string repoName = repo.at("name").get<std::string>();
+        const std::string defaultBranch = repo.at("default_branch").get<std::string>();
+        const json data = json::parse(LoadUrl(FromUtf8(repo.at("url").get<std::string>() + "/actions/runs?per_page=50").c_str(), headers));
+
+        std::vector<Job> jobs;
+        std::set<std::pair<int64_t, std::string>> found;
+        for (const auto& run : data.at("workflow_runs"))   // Newest first
+        {
+            try
+            {
+                const std::string branch = get_or(run.at("head_branch"), "");
+                if (!found.insert({ run.at("workflow_id").get<int64_t>(), branch }).second)
+                    continue;
+
+                const SYSTEMTIME timestamp_utc = ConvertFromISO8601(run.at("updated_at"));
+                // Don't keep showing branches that have been finished with
+                if (branch != defaultBranch && GetAge(timestamp_utc) > s.days * 24ULL * 60)
+                    continue;
+
+                // There is no conclusion until the run has completed
+                const std::string status = get_or(run.at("conclusion"), run.at("status").get<std::string>());
+
+                Job j = {};
+                j.iGroupId = s.iGroupId;
+                j.name = FromUtf8(repoName + ": " + get_or(run.at("name"), "") + (branch.empty() ? "" : " (" + branch + ")"));
+                j.url = FromUtf8(run.at("html_url").get<std::string>());
+                j.status = FromUtf8(status);
+                j.iIcon = GetGitHubIcon(status);
+                CHECK_LE_THROW(SystemTimeToTzSpecificLocalTime(nullptr, &timestamp_utc, &j.timestamp));
+                jobs.push_back(j);
+            }
+            catch (const std::exception& e)
+            {
+                RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
+            }
+        }
+        return jobs;
+    }
+
+    // GitHub can only list the runs for one repository at a time, and only allows 60 requests an hour without a token.
+    // So without a token, only ask again about a repository when something is likely to have changed.
+    std::vector<Job> GetGitHubJobs(const Service& s)
+    {
+        struct Cache
+        {
+            std::string pushed;
+            SYSTEMTIME fetched;
+            std::vector<Job> jobs;
+        };
+        static std::map<std::string, Cache> s_cache;   // Only one refresh runs at a time
+
+        std::map<std::tstring, std::tstring> headers;
+        headers[TEXT("Accept")] = TEXT("application/vnd.github+json");
+        headers[TEXT("X-GitHub-Api-Version")] = TEXT("2022-11-28");
+        if (!s.token.empty())
+            headers[TEXT("Authorization")] = TEXT("Bearer ") + s.token;
+
+        const std::tstring url = s.url + (s.url.find(TEXT('?')) == std::tstring::npos ? TEXT("?") : TEXT("&")) + TEXT("sort=pushed&direction=desc&per_page=100");
+        const json data = json::parse(LoadUrl(url.c_str(), headers));
+        if (!data.is_array())
+            throw std::runtime_error("Unexpected response");
+
+        std::vector<Job> jobs;
+        bool stop = false;
+        for (const auto& repo : data)
+        {
+            std::string repoName;
+            std::wstring error;
+            const Cache* cache = nullptr;
+            try
+            {
+                repoName = repo.at("name").get<std::string>();
+                if (repo.at("archived").get<bool>() || repo.at("pushed_at").is_null())
+                    continue;
+                const std::string pushed = repo.at("pushed_at").get<std::string>();
+                const ULONGLONG pushedAge = GetAge(ConvertFromISO8601(pushed));
+                if (pushedAge > s.days * 24ULL * 60)
+                    continue;
+
+                const std::string key = repo.at("url").get<std::string>();
+                const auto it = s_cache.find(key);
+                if (it != s_cache.end())
+                    cache = &it->second;
+
+                const bool active = cache && std::any_of(cache->jobs.begin(), cache->jobs.end(), [](const Job& j) { return j.iIcon == IDI_ICON_RUN || j.iIcon == IDI_ICON_PENDING; });
+                const bool fresh = cache && s.token.empty() && !active
+                    && cache->pushed == pushed && pushedAge > 30    // Runs may take a while to appear after a push
+                    && GetAge(cache->fetched) < 60;
+                if (!fresh && !stop)
+                {
+                    Cache c = { pushed };
+                    c.jobs = GetGitHubRuns(s, repo, headers);
+                    GetSystemTime(&c.fetched);
+                    cache = &(s_cache[key] = c);
+                }
+            }
+            catch (const HttpError& e)
+            {
+                stop = e.limited;   // The rest would fail too
+                error = e.limited ? L"Too many requests to GitHub" : FromUtf8(e.what());
+            }
+            catch (const WinError& e)
+            {
+                stop = true;    // No connection
+                error = e.getMessage();
+            }
+            catch (const std::exception& e)
+            {
+                error = FromUtf8(e.what());
+            }
+
+            if (cache)
+                jobs.insert(jobs.end(), cache->jobs.begin(), cache->jobs.end());
+            else if (!error.empty())
+            {
+                RadLog(LogLevel::LOG_DEBUG, error, SRC_LOC);
+                Job j = {};
+                j.iGroupId = s.iGroupId;
+                j.name = FromUtf8(repoName) + L": " + error;
+                j.status = TEXT("Error");
+                j.iIcon = IDI_MAIN;
+                jobs.push_back(j);
+            }
+        }
+        return jobs;
     }
 }
 
@@ -316,6 +493,10 @@ std::vector<Job> GetJobs(const Service& s)
             }
             break;
         }
+
+        case ServiceType::GITHUB:
+            jobs = GetGitHubJobs(s);
+            break;
 
         default:
             _ASSERT(false);
