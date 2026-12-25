@@ -42,10 +42,38 @@ namespace
             && a.authorization == b.authorization && a.token == b.token && a.days == b.days;
     }
 
-    const Service* Find(const std::vector<Service>& services, const std::wstring& key)
+    std::vector<Service>::iterator Find(std::vector<Service>& services, const std::wstring& key)
     {
-        const auto it = std::find_if(services.begin(), services.end(), [&key](const Service& s) { return s.key == key; });
-        return it != services.end() ? &*it : nullptr;
+        return std::find_if(services.begin(), services.end(), [&key](const Service& s) { return s.key == key; });
+    }
+
+    // Values that have not changed are left alone, as they may not have been readable
+    void WriteService(HKEY hKeyServices, const Service& old, const Service& s)
+    {
+        auto hKey = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
+        DWORD disposition = 0;
+        Check(RegCreateKeyEx(hKeyServices, s.key.c_str(), 0, nullptr, 0, KEY_READ | KEY_WRITE, nullptr, OutPtr(hKey), &disposition), "Create service");
+        const bool all = disposition == REG_CREATED_NEW_KEY || old.type != s.type;
+
+        // Credentials first, so that they are never left with another type of service
+        if (all || old.authorization != s.authorization)
+            SetString(hKey.get(), L"authorization", s.authorization);
+        if (all || old.token != s.token)
+            SetString(hKey.get(), L"token", s.token);
+        if (all || old.name != s.name)
+            SetString(hKey.get(), L"name", s.name);
+        if (all || old.url != s.url)
+            SetString(hKey.get(), L"url", s.url);
+        if (s.type == ServiceType::GITHUB && (all || old.days != s.days))
+        {
+            const DWORD days = s.days;
+            Check(RegSetValueEx(hKey.get(), L"days", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&days), sizeof(days)), "Write setting");
+        }
+        for (const auto& t : TYPES)
+        {
+            if (all && s.type == t.type)
+                SetString(hKey.get(), L"type", t.name);
+        }
     }
 }
 
@@ -93,7 +121,7 @@ std::vector<Service> LoadServices()
     return services;
 }
 
-void SaveServices(const std::vector<Service>& original, const std::vector<Service>& services)
+void SaveServices(std::vector<Service>& original, std::vector<Service>& services)
 {
     auto hKeyServices = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
     Check(RegCreateKey(HKEY_CURRENT_USER, (std::wstring(REG_KEY) + L"\\Services").c_str(), OutPtr(hKeyServices)), "Open settings");
@@ -104,40 +132,39 @@ void SaveServices(const std::vector<Service>& original, const std::vector<Servic
         number = (std::max)(number, _wtoi(s.key.c_str()));
 
     // Write before removing, so that a failure doesn't lose anything
-    for (const Service& s : services)
+    for (Service& s : services)
     {
-        const Service* const old = s.key.empty() ? nullptr : Find(original, s.key);
-        if (old && IsSame(*old, s))
-            continue;
-
-        std::wstring key = s.key;
-        if (key.empty())
+        if (s.key.empty())
         {
-            key = std::to_wstring(++number) + L"." + s.name.substr(0, 100);
+            std::wstring key = std::to_wstring(++number) + L"." + s.name.substr(0, 100);
             std::replace(key.begin(), key.end(), L'\\', L'_');
+            s.key = key;
         }
 
-        auto hKeyService = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
-        Check(RegCreateKey(hKeyServices.get(), key.c_str(), OutPtr(hKeyService)), "Create service");
-        for (const auto& t : TYPES)
+        auto old = Find(original, s.key);
+        if (old == original.end())
         {
-            if (s.type == t.type)
-                SetString(hKeyService.get(), L"type", t.name);
+            Service empty = {};
+            empty.key = s.key;
+            old = original.insert(old, empty);
         }
-        SetString(hKeyService.get(), L"name", s.name);
-        SetString(hKeyService.get(), L"url", s.url);
-        SetString(hKeyService.get(), L"authorization", s.authorization);
-        SetString(hKeyService.get(), L"token", s.token);
-        if (s.type == ServiceType::GITHUB)
+        if (!IsSame(*old, s))
         {
-            const DWORD days = s.days;
-            Check(RegSetValueEx(hKeyService.get(), L"days", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&days), sizeof(days)), "Write setting");
+            WriteService(hKeyServices.get(), *old, s);
+            *old = s;
         }
     }
 
-    for (const Service& s : original)
+    for (auto it = original.begin(); it != original.end(); )
     {
-        if (!Find(services, s.key))
-            Check(RegDeleteTree(hKeyServices.get(), s.key.c_str()), "Remove service");
+        if (Find(services, it->key) != services.end())
+            ++it;
+        else
+        {
+            const LSTATUS status = RegDeleteTree(hKeyServices.get(), it->key.c_str());
+            if (status != ERROR_FILE_NOT_FOUND)     // Already removed
+                Check(status, "Remove service");
+            it = original.erase(it);
+        }
     }
 }

@@ -21,13 +21,15 @@ inline void RegSetDWORD(HKEY hKey, LPCTSTR lpValue, DWORD Value)
 
 inline std::tstring RegGetString(HKEY hKey, LPCTSTR sValue, const std::tstring& strDef)
 {
-    TCHAR buf[1024];
-    DWORD len = (ARRAYSIZE(buf) - 1) * sizeof(CHAR);
-    if (RegGetValue(hKey, nullptr, sValue, RRF_RT_REG_SZ, nullptr, buf, &len) == ERROR_SUCCESS)
+    std::tstring buf(256, TEXT('\0'));
+    for (;;)
     {
-        buf[len / sizeof(CHAR)] = TEXT('\0');
-        return buf;
+        DWORD len = static_cast<DWORD>(buf.size() * sizeof(TCHAR));
+        const LSTATUS status = RegGetValue(hKey, nullptr, sValue, RRF_RT_REG_SZ, nullptr, &buf[0], &len);
+        if (status == ERROR_SUCCESS)
+            return buf.c_str(); // Up to the terminator
+        if (status != ERROR_MORE_DATA)
+            return strDef;
+        buf.resize(len / sizeof(TCHAR) + 1);
     }
-    else
-        return strDef;
 }

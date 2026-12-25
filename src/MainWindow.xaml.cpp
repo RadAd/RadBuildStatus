@@ -336,7 +336,7 @@ namespace winrt::RadBuildStatus::implementation
 
         // Forget any refresh in progress
         ++m_generation;
-        m_refreshing = 0;
+        m_refreshing.clear();
         RefreshProgress().Visibility(Visibility::Collapsed);
 
         UpdateList();
@@ -476,13 +476,16 @@ namespace winrt::RadBuildStatus::implementation
 
     void MainWindow::Refresh()
     {
-        if (m_refreshing > 0 || m_closed || m_services.empty())
+        if (m_closed || m_services.empty())
             return;
 
-        m_refreshing = m_services.size();
         RefreshProgress().Visibility(Visibility::Visible);
         for (const Service& s : m_services)
-            RefreshService(s);
+        {
+            // One that is stuck must not stop the others
+            if (m_refreshing.insert(s.iGroupId).second)
+                RefreshService(s);
+        }
     }
 
     // Each service is loaded separately so that a slow one doesn't hold up the others
@@ -502,11 +505,11 @@ namespace winrt::RadBuildStatus::implementation
             if (generation != m_generation)
                 return;
 
-            --m_refreshing;
+            m_refreshing.erase(group);
             if (m_closed)
                 return;
 
-            if (m_refreshing == 0)
+            if (m_refreshing.empty())
                 RefreshProgress().Visibility(Visibility::Collapsed);
             m_jobs.erase(std::remove_if(m_jobs.begin(), m_jobs.end(), [group](const Job& j) { return j.iGroupId == group; }), m_jobs.end());
             m_jobs.insert(m_jobs.end(), jobs.begin(), jobs.end());

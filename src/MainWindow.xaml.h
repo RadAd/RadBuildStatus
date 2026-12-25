@@ -62,7 +62,7 @@ namespace winrt::RadBuildStatus::implementation
         HWND m_hWnd = NULL;
         bool m_shown = false;
         bool m_closed = false;
-        size_t m_refreshing = 0;    // Number of services still loading
+        std::set<int> m_refreshing; // Groups still loading
         int m_generation = 0;       // Changes when the services are reloaded
         bool m_aboutPending = false;
         bool m_aboutOpen = false;

@@ -2,6 +2,7 @@
 #include <wininet.h>
 #include <algorithm>
 #include <climits>
+#include <cstdint>
 #include <ctime>
 #include <map>
 #include <mutex>
@@ -257,6 +258,8 @@ namespace
             return jobs;
         }
 
+        std::mutex m_mutex;     // Held while calling GetJobs
+
     private:
         struct Repo
         {
@@ -275,6 +278,9 @@ namespace
             std::string runsPushed;
             std::map<int64_t, Job> runs;    // Latest for each workflow
             std::set<int64_t> noRuns;       // Workflows that have not run on this branch
+            std::set<int64_t> recheck;      // Workflows that may have run since without being seen
+            int64_t newestRun = 0;          // Id of the last run seen, of any workflow
+            SYSTEMTIME rechecked = {};
             std::wstring error;
 
             bool IsActive() const
@@ -452,6 +458,24 @@ namespace
             std::map<int64_t, Job> latest;
             AddLatest(data, r, latest);
 
+            // Ids only go up, so if there is nothing here as old as the last one seen then some have been missed.
+            // Running an old one again keeps its id, so also check now and then.
+            int64_t oldest = INT64_MAX;
+            int64_t newest = r.newestRun;
+            for (const auto& run : data.at("workflow_runs"))
+            {
+                const int64_t id = run.at("id").get<int64_t>();
+                oldest = (std::min)(oldest, id);
+                newest = (std::max)(newest, id);
+            }
+            if (oldest > r.newestRun || GetAge(r.rechecked) >= 24 * 60)
+            {
+                for (const auto& w : r.workflows)
+                    r.recheck.insert(w.first);
+                GetSystemTime(&r.rechecked);
+            }
+            r.newestRun = newest;
+
             const bool all = data.at("total_count").get<int64_t>() <= static_cast<int64_t>(data.at("workflow_runs").size());
             if (all)
                 r.runs.clear();
@@ -459,17 +483,22 @@ namespace
             {
                 r.runs[it.first] = it.second;
                 r.noRuns.erase(it.first);
+                r.recheck.erase(it.first);
             }
             if (all)
+            {
+                r.recheck.clear();
                 return;
+            }
 
             // The others have been pushed out by workflows that run more often
             for (const auto& w : r.workflows)
             {
-                if (latest.find(w.first) != latest.end() || r.noRuns.find(w.first) != r.noRuns.end())
+                if (latest.find(w.first) != latest.end())
                     continue;
                 const auto it = r.runs.find(w.first);
-                if (it != r.runs.end() && !IsActive(it->second))
+                const bool known = it != r.runs.end() ? !IsActive(it->second) : r.noRuns.find(w.first) != r.noRuns.end();
+                if (known && r.recheck.find(w.first) == r.recheck.end())
                     continue;
 
                 std::map<int64_t, Job> found;
@@ -480,7 +509,11 @@ namespace
                     r.noRuns.insert(w.first);
                 }
                 else
+                {
                     r.runs[w.first] = found.begin()->second;
+                    r.noRuns.erase(w.first);
+                }
+                r.recheck.erase(w.first);
             }
         }
 
@@ -533,8 +566,13 @@ namespace
         static std::mutex s_mutex;
         static std::map<std::tuple<std::tstring, std::tstring, int>, GitHub> s_accounts;    // By everything that affects the results
 
-        const std::lock_guard<std::mutex> lock(s_mutex);
-        return s_accounts[{ s.url, s.token, s.days }].GetJobs(s);
+        // Only hold s_mutex to find the account, so that a slow one doesn't hold up the others. They are never removed.
+        std::unique_lock<std::mutex> lock(s_mutex);
+        GitHub& account = s_accounts[{ s.url, s.token, s.days }];
+        lock.unlock();
+
+        const std::lock_guard<std::mutex> accountLock(account.m_mutex);
+        return account.GetJobs(s);
     }
 }
 

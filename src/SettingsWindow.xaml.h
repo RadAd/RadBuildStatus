@@ -32,12 +32,14 @@ namespace winrt::RadBuildStatus::implementation
         Service* GetSelected();
         void AddItem(const Service& s);
         void UpdateForm();
+        void CommitDays();
         void UpdateType(ServiceType type);
         void ShowError(hstring const& message);
 
         std::vector<Service> m_original;
         std::vector<Service> m_services;    // Same order as ServiceList
         std::function<void()> m_onSaved;
+        int m_formIndex = -1;       // Service that the form is showing
         bool m_updating = false;    // The form is being filled in, so ignore its events
     };
 }
