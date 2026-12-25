@@ -46,7 +46,8 @@ namespace winrt::RadBuildStatus::implementation
         void SavePosition() const;
         void ShowMain();
         fire_and_forget ShowAbout();
-        fire_and_forget Refresh();
+        void Refresh();
+        fire_and_forget RefreshService(Service service);
         void UpdateList();
         void UpdateIcon();
         void UpdateHeaders();
@@ -58,7 +59,7 @@ namespace winrt::RadBuildStatus::implementation
         HWND m_hWnd = NULL;
         bool m_shown = false;
         bool m_closed = false;
-        bool m_refreshing = false;
+        size_t m_refreshing = 0;    // Number of services still loading
         bool m_aboutPending = false;
         bool m_aboutOpen = false;
         bool m_ignoreChanged = false;

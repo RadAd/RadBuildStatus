@@ -428,36 +428,38 @@ namespace winrt::RadBuildStatus::implementation
         m_aboutOpen = false;
     }
 
-    fire_and_forget MainWindow::Refresh()
+    void MainWindow::Refresh()
     {
-        if (m_refreshing || m_closed)
-            co_return;
+        if (m_refreshing > 0 || m_closed || m_services.empty())
+            return;
 
+        m_refreshing = m_services.size();
+        RefreshProgress().Visibility(Visibility::Visible);
+        for (const Service& s : m_services)
+            RefreshService(s);
+    }
+
+    // Each service is loaded separately so that a slow one doesn't hold up the others
+    fire_and_forget MainWindow::RefreshService(Service service)
+    {
         const auto lifetime = get_strong();
         const auto dispatcher = DispatcherQueue();
-        const std::vector<Service> services = m_services;
-
-        m_refreshing = true;
-        RefreshProgress().Visibility(Visibility::Visible);
 
         co_await resume_background();
 
-        std::vector<Job> jobs;
-        for (const Service& s : services)
-        {
-            const std::vector<Job> serviceJobs = GetJobs(s);    // Reports errors as a job
-            jobs.insert(jobs.end(), serviceJobs.begin(), serviceJobs.end());
-        }
+        std::vector<Job> jobs = GetJobs(service);   // Reports errors as a job
 
         // If this fails the application is closing
-        dispatcher.TryEnqueue([this, lifetime, jobs = std::move(jobs)]() mutable
+        dispatcher.TryEnqueue([this, lifetime, group = service.iGroupId, jobs = std::move(jobs)]
         {
-            m_refreshing = false;
+            --m_refreshing;
             if (m_closed)
                 return;
 
-            RefreshProgress().Visibility(Visibility::Collapsed);
-            m_jobs = std::move(jobs);
+            if (m_refreshing == 0)
+                RefreshProgress().Visibility(Visibility::Collapsed);
+            m_jobs.erase(std::remove_if(m_jobs.begin(), m_jobs.end(), [group](const Job& j) { return j.iGroupId == group; }), m_jobs.end());
+            m_jobs.insert(m_jobs.end(), jobs.begin(), jobs.end());
             UpdateList();
             UpdateIcon();
         });

@@ -44,5 +44,6 @@ Add a key under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services` wit
 | `token` | String | Personal access token with read access to Actions. Optional for public repositories |
 | `days` | DWORD | Skip repositories with nothing pushed for this many days. Optional, default 90 |
 
-It shows the latest run of each workflow on each branch, for the 100 most recently pushed repositories.
-Without a token GitHub only allows 60 requests an hour, so a repository that has no new pushes or active runs is only checked hourly.
+It shows the latest run of each active workflow on the default branch, for the 100 most recently pushed repositories. Skipped runs and pull requests from forks are left out.
+
+GitHub limits the number of requests, so a repository with no new pushes or active runs is only checked every 15 minutes, or every hour without a token. Without a token only 60 requests an hour are allowed, so with many repositories it can take a few hours to load them all.
