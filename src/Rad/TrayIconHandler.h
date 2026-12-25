@@ -1,6 +1,9 @@
 #pragma once
 #include <windows.h>
 
+// NOTIFYICON_VERSION_4 messages: the event is LOWORD(lParam)
+#define WM_TRAY (WM_USER+101)
+
 class TrayIconHandler
 {
 public:

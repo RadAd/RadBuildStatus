@@ -7,8 +7,6 @@
 
 #include <shellapi.h>
 
-#define WM_TRAY (WM_USER+101)
-
 void TrayIconHandler::Update()
 {
     AddTrayIcon(NIM_MODIFY);
@@ -30,20 +28,19 @@ void TrayIconHandler::HandleMessage(const HWND hWnd, const UINT uMsg, const WPAR
         HANDLE_MSG(WM_DESTROY, OnDestroy);
 
     case WM_TRAY:
-        switch (lParam)
+        switch (LOWORD(lParam))
         {
         case WM_LBUTTONDBLCLK:
+        case NIN_KEYSELECT:
         {
             SetForegroundWindow(m_hWnd);
             ShowWindow(m_hWnd, SW_NORMAL);
             break;
         }
-        case WM_RBUTTONDOWN:
+        case WM_CONTEXTMENU:
         {
             SetForegroundWindow(m_hWnd);
-            POINT pt;
-            GetCursorPos(&pt);
-            SendMessage(m_hWnd, WM_CONTEXTMENU, 0, MAKELONG(pt.x, pt.y));
+            SendMessage(m_hWnd, WM_CONTEXTMENU, 0, (LPARAM) wParam);
             break;
         }
         }
@@ -81,4 +78,7 @@ void TrayIconHandler::AddTrayIcon(DWORD dwMessage)
     if (nid.hIcon == NULL)
         nid.hIcon = LoadIcon(NULL, IDI_APPLICATION);
     Shell_NotifyIcon(dwMessage, &nid);
+    // Without NIF_SHOWTIP this version sends NIN_POPUPOPEN instead of showing the standard tooltip
+    if (dwMessage == NIM_ADD)
+        Shell_NotifyIcon(NIM_SETVERSION, &nid);
 }

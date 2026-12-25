@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="RadBuildStatus.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:RadBuildStatus"
+    Title="Rad Build Status">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="Root" SizeChanged="Root_SizeChanged" Loaded="Root_Loaded">
+        <Grid.Resources>
+            <CollectionViewSource x:Name="JobsSource" IsSourceGrouped="True" ItemsPath="Items" />
+
+            <!-- Column widths must match the header buttons below -->
+            <DataTemplate x:Key="WideTemplate" x:DataType="local:JobItem">
+                <Grid ColumnSpacing="8" Opacity="{x:Bind Opacity}" Background="Transparent" ToolTipService.ToolTip="{x:Bind Description}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="90" />
+                        <ColumnDefinition Width="160" />
+                    </Grid.ColumnDefinitions>
+                    <Image Source="{x:Bind Icon}" Width="16" Height="16" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="3" Text="{x:Bind Timestamp}" TextAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="NarrowTemplate" x:DataType="local:JobItem">
+                <Grid ColumnSpacing="8" Opacity="{x:Bind Opacity}" Background="Transparent" ToolTipService.ToolTip="{x:Bind Description}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="90" />
+                    </Grid.ColumnDefinitions>
+                    <Image Source="{x:Bind Icon}" Width="16" Height="16" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </Grid>
+            </DataTemplate>
+
+            <MenuFlyout x:Name="ItemMenu" Closed="ItemMenu_Closed">
+                <MenuFlyoutItem x:Name="GotoItem" Text="Go to..." Click="Goto_Click" />
+                <ToggleMenuFlyoutItem x:Name="IgnoreItem" Text="Ignore" Click="Ignore_Click" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="Refresh" Click="Refresh_Click" KeyboardAcceleratorTextOverride="F5" />
+            </MenuFlyout>
+
+            <Style x:Key="HeaderButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="0" />
+                <Setter Property="Padding" Value="0,6" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+            </Style>
+        </Grid.Resources>
+
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F5" Invoked="Refresh_Invoked" />
+        </Grid.KeyboardAccelerators>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Padding="12,0" ColumnSpacing="8"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="90" />
+                <ColumnDefinition x:Name="TimestampColumn" Width="160" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="NameHeader" Grid.Column="1" Content="Name" Click="Header_Click" Style="{StaticResource HeaderButtonStyle}" />
+            <Button x:Name="StatusHeader" Grid.Column="2" Content="Status" Click="Header_Click" Style="{StaticResource HeaderButtonStyle}" />
+            <Button x:Name="TimestampHeader" Grid.Column="3" Content="Timestamp" Click="Header_Click" Style="{StaticResource HeaderButtonStyle}" HorizontalContentAlignment="Right" />
+        </Grid>
+
+        <ListView x:Name="JobList" Grid.Row="1"
+                  SelectionMode="Extended"
+                  ItemTemplate="{StaticResource WideTemplate}"
+                  DoubleTapped="JobList_DoubleTapped"
+                  ContextRequested="JobList_ContextRequested">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="MinHeight" Value="28" />
+                    <Setter Property="Padding" Value="12,0" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemContainerTransitions>
+                <TransitionCollection />
+            </ListView.ItemContainerTransitions>
+            <ListView.GroupStyle>
+                <GroupStyle>
+                    <GroupStyle.HeaderContainerStyle>
+                        <Style TargetType="ListViewHeaderItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="MinHeight" Value="32" />
+                            <Setter Property="Padding" Value="4,0" />
+                            <Setter Property="Margin" Value="0" />
+                        </Style>
+                    </GroupStyle.HeaderContainerStyle>
+                    <GroupStyle.HeaderTemplate>
+                        <DataTemplate x:DataType="local:JobGroup">
+                            <Button Tag="{x:Bind}" Click="Group_Click" AutomationProperties.Name="{x:Bind Name}"
+                                    Background="Transparent" BorderThickness="0" Padding="8,4"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="10" />
+                                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </GroupStyle.HeaderTemplate>
+                </GroupStyle>
+            </ListView.GroupStyle>
+        </ListView>
+
+        <ProgressBar x:Name="RefreshProgress" Grid.Row="1" VerticalAlignment="Top" IsIndeterminate="True" Visibility="Collapsed" />
+    </Grid>
+</Window>

@@ -15,6 +15,17 @@ Monitor C/I build status
 
 ## Dependencies
 + [![json v3.12.0](https://img.shields.io/badge/json-v3.12.0-blue)](https://github.com/nlohmann/json) [![json Release](https://img.shields.io/github/v/release/nlohmann/json?label=Latest)](https://github.com/nlohmann/json/releases) [![commits-since](https://img.shields.io/github/commits-since/nlohmann/json/v3.12.0)](https://github.com/nlohmann/json/commits/master/)
++ [Windows App SDK 2.7](https://learn.microsoft.com/windows/apps/windows-app-sdk/) (WinUI 3)
+
+## Building
+Requires Visual Studio 2022 or later with the C++ desktop workload and a Windows 10/11 SDK.
+NuGet packages are restored by Visual Studio, or on the command line with:
+
+    msbuild RadBuildStatus.sln -restore -p:RestorePackagesConfig=true -p:Configuration=Release -p:Platform=x64
+
+## Installing
+Requires Windows 10 1809 or later and the [Windows App Runtime 2](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads).
+`RadBuildStatus.exe` needs the other files from the output folder (`RadBuildStatus.pri`, `src\*.xbf` and the DLLs) beside it.
 
 ## Supports:
  + Jenkins

@@ -1,0 +1,25 @@
+namespace RadBuildStatus
+{
+    // One row in the list
+    [Microsoft.UI.Xaml.Data.Bindable]
+    [default_interface]
+    runtimeclass JobItem
+    {
+        String Name { get; };
+        String Status { get; };
+        String Timestamp { get; };
+        String Description { get; };
+        Double Opacity { get; };
+        Microsoft.UI.Xaml.Media.ImageSource Icon { get; };
+    }
+
+    // The rows for one service
+    [Microsoft.UI.Xaml.Data.Bindable]
+    [default_interface]
+    runtimeclass JobGroup : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
+    {
+        String Name { get; };
+        String Glyph { get; };
+        Windows.Foundation.Collections.IObservableVector<IInspectable> Items { get; };
+    }
+}

@@ -1,0 +1,806 @@
+#include "pch.h"
+#include "MainWindow.xaml.h"
+#if __has_include("MainWindow.g.cpp")
+#include "MainWindow.g.cpp"
+#endif
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+
+#include <commctrl.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <microsoft.ui.xaml.window.h>
+
+#include "Rad/Format.h"
+#include "Rad/Log.h"
+#include "Rad/MemoryPlus.h"
+#include "Rad/WindowsPlus.h"
+#include "../resource.h"
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using winrt::Windows::Foundation::IInspectable;
+
+namespace
+{
+    constexpr LPCWSTR APP_NAME = L"Rad Build Status";
+    constexpr LPCWSTR REG_KEY = L"SOFTWARE\\RadSoft\\RadBuildStatus";
+    constexpr double WIDE_LAYOUT_WIDTH = 480;
+
+    HINSTANCE GetInstance()
+    {
+        return GetModuleHandle(nullptr);
+    }
+
+    // Convert an icon resource to something that can be used in XAML
+    Media::ImageSource CreateIconImage(DWORD id)
+    {
+        const int size = 32;    // Shown at 16 DIPs, so this is sharp up to 200%
+
+        const auto hIcon = MakeUniqueHandle((HICON) LoadImage(GetInstance(), MAKEINTRESOURCE(id), IMAGE_ICON, size, size, 0), DestroyIcon);
+        if (!hIcon)
+            return nullptr;
+
+        BITMAPINFO bmi = {};
+        bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+        bmi.bmiHeader.biWidth = size;
+        bmi.bmiHeader.biHeight = -size; // top-down
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        const auto hDC = MakeUniqueHandle(CreateCompatibleDC(NULL), DeleteDC);
+        void* bits = nullptr;
+        const auto hBitmap = MakeUniqueHandle(CreateDIBSection(hDC.get(), &bmi, DIB_RGB_COLORS, &bits, NULL, 0), DeleteObject);
+        if (!hDC || !hBitmap)
+            return nullptr;
+
+        {
+            // Drawing on to transparent black leaves premultiplied BGRA, which is what WriteableBitmap uses
+            const auto hOldBitmap = AutoSelectObject(hDC.get(), hBitmap.get());
+            DrawIconEx(hDC.get(), 0, 0, hIcon.get(), size, size, 0, NULL, DI_NORMAL);
+            GdiFlush();
+        }
+
+        Media::Imaging::WriteableBitmap bitmap(size, size);
+        memcpy(bitmap.PixelBuffer().data(), bits, size * size * 4);
+        bitmap.Invalidate();
+        return bitmap;
+    }
+
+    ULONGLONG ToTicks(const SYSTEMTIME& st)
+    {
+        FILETIME ft = {};
+        SystemTimeToFileTime(&st, &ft);
+        return ULARGE_INTEGER{ ft.dwLowDateTime, ft.dwHighDateTime }.QuadPart;
+    }
+
+    void OpenUrl(const std::wstring& url)
+    {
+        if (!url.empty())
+            ShellExecute(NULL, L"open", url.c_str(), NULL, NULL, SW_SHOWNORMAL);
+    }
+
+    // Jobs are counted by icon, as each service has its own names for the same status.
+    // Most important first: this is the order in the popup, and the first one found sets the notification icon.
+    constexpr struct { DWORD icon; LPCWSTR text; } SUMMARY_LINES[] = {
+        { IDI_ICON_ERROR,     L"%d failed" },
+        { IDI_MAIN,           L"%d unavailable" },  // The service could not be read
+        { IDI_ICON_RUN,       L"%d running" },
+        { IDI_ICON_PENDING,   L"%d pending" },
+        { IDI_ICON_INFO,      L"%d other" },
+        { IDI_ICON_CANCELLED, L"%d cancelled" },
+        { IDI_ICON_OK,        L"%d passed" },
+    };
+
+    DWORD GetSummaryIcon(const std::map<DWORD, int>& counts)
+    {
+        for (const auto& line : SUMMARY_LINES)
+        {
+            // An old cancelled job shouldn't hide that everything else has passed
+            if (line.icon != IDI_ICON_CANCELLED && counts.find(line.icon) != counts.end())
+                return line.icon == IDI_MAIN ? IDI_ICON_INFO : line.icon;
+        }
+        return IDI_ICON_OK;
+    }
+
+    // Let native menus follow the Windows light/dark setting.
+    // There is no documented way to do this, so these are only available by ordinal. Without them the menu stays light.
+    void UpdateMenuTheme()
+    {
+        typedef int (WINAPI* SetPreferredAppModeT)(int);
+        typedef void (WINAPI* FlushMenuThemesT)();
+        constexpr int ALLOW_DARK = 1;
+
+        static const HMODULE hUxTheme = LoadLibraryEx(L"uxtheme.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!hUxTheme)
+            return;
+        static const auto setPreferredAppMode = reinterpret_cast<SetPreferredAppModeT>(GetProcAddress(hUxTheme, MAKEINTRESOURCEA(135)));
+        static const auto flushMenuThemes = reinterpret_cast<FlushMenuThemesT>(GetProcAddress(hUxTheme, MAKEINTRESOURCEA(136)));
+        if (setPreferredAppMode && flushMenuThemes)
+        {
+            setPreferredAppMode(ALLOW_DARK);
+            flushMenuThemes();  // The setting may have changed since the last time
+        }
+    }
+
+    std::wstring GetFileVersion()
+    {
+        WCHAR filename[MAX_PATH] = L"";
+        GetModuleFileName(NULL, filename, ARRAYSIZE(filename));
+
+        DWORD dummy = 0;
+        std::vector<BYTE> info(GetFileVersionInfoSize(filename, &dummy));
+        LPWSTR version = nullptr;
+        UINT length = 0;
+        if (!info.empty()
+            && GetFileVersionInfo(filename, 0, static_cast<DWORD>(info.size()), info.data())
+            && VerQueryValue(info.data(), L"\\StringFileInfo\\0c0904b0\\FileVersion", (LPVOID*) &version, &length))
+            return version;
+        return L"Unknown";
+    }
+}
+
+namespace winrt::RadBuildStatus::implementation
+{
+    void MainWindow::InitializeComponent()
+    {
+        MainWindowT::InitializeComponent();
+
+        check_hresult(this->try_as<::IWindowNative>()->get_WindowHandle(&m_hWnd));
+        RadLogInitWnd(m_hWnd, "Rad Build Status", APP_NAME);
+
+        const auto appWindow = AppWindow();
+        appWindow.IsShownInSwitchers(false);
+        appWindow.TitleBar().PreferredTheme(Microsoft::UI::Windowing::TitleBarTheme::UseDefaultAppMode);
+        if (const auto presenter = appWindow.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>())
+        {
+            presenter.IsAlwaysOnTop(true);
+            // There is no taskbar button to restore it from
+            presenter.IsMinimizable(false);
+            presenter.IsMaximizable(false);
+        }
+        // Closing only hides the window, use Exit on the notification icon to quit
+        appWindow.Closing([](auto const& sender, Microsoft::UI::Windowing::AppWindowClosingEventArgs const& e)
+        {
+            e.Cancel(true);
+            sender.Hide();
+        });
+
+        LoadSettings();
+
+        const auto groups = single_threaded_observable_vector<IInspectable>();
+        for (Service& s : m_services)
+        {
+            s.iGroupId = static_cast<int>(m_groups.size());
+            m_groups.push_back(make_self<JobGroup>(hstring(s.name)));
+            groups.Append(*m_groups.back());
+        }
+        JobsSource().Source(groups);
+        JobList().ItemsSource(JobsSource().View());
+
+        UpdateIcon();
+        check_bool(SetWindowSubclass(m_hWnd, SubclassProc, 0, reinterpret_cast<DWORD_PTR>(this)));
+        // The window already exists so the handler has missed this message, it adds the icon
+        m_trayIcon.HandleMessage(m_hWnd, WM_CREATE, 0, 0);
+
+        m_timer = DispatcherQueue().CreateTimer();
+        m_timer.Interval(std::chrono::minutes(5));
+        m_timer.Tick([weak = get_weak()](auto&&, auto&&)
+        {
+            if (const auto self = weak.get())
+                self->Refresh();
+        });
+        m_timer.Start();
+
+        Refresh();
+    }
+
+    LRESULT CALLBACK MainWindow::SubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData)
+    {
+        MainWindow* const self = reinterpret_cast<MainWindow*>(dwRefData);
+
+        self->m_trayIcon.HandleMessage(hWnd, uMsg, wParam, lParam);
+
+        switch (uMsg)
+        {
+        case WM_TRAY:
+            switch (LOWORD(lParam))
+            {
+            case NIN_POPUPOPEN:
+                self->DispatcherQueue().TryEnqueue([strong = self->get_strong()] { strong->ShowTip(); });
+                break;
+            case NIN_POPUPCLOSE:
+                self->DispatcherQueue().TryEnqueue([strong = self->get_strong()] { strong->HideTip(); });
+                break;
+            }
+            break;
+
+        case WM_CONTEXTMENU:
+            if (wParam == 0)    // Sent by TrayIconHandler
+            {
+                self->OnTrayMenu(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)));
+                return 0;
+            }
+            break;
+
+        case WM_COMMAND:
+            if (lParam == 0)
+            {
+                self->OnTrayCommand(LOWORD(wParam));
+                return 0;
+            }
+            break;
+
+        case WM_SHOWWINDOW:
+            // TrayIconHandler shows the window directly, but XAML needs it to be activated the first time
+            if (wParam && !self->m_shown)
+                self->DispatcherQueue().TryEnqueue([strong = self->get_strong()] { strong->ShowMain(); });
+            break;
+
+        case WM_DESTROY:
+            self->m_closed = true;
+            self->m_timer.Stop();
+            self->SavePosition();
+            break;
+
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hWnd, SubclassProc, uIdSubclass);
+            break;
+        }
+
+        return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    void MainWindow::OnTrayMenu(int x, int y)
+    {
+        HideTip();
+        UpdateMenuTheme();
+
+        // A native menu, as a XAML flyout can't be shown while the window is hidden
+        const auto hMenu = MakeUniqueHandle(LoadPopupMenu(GetInstance(), IDR_MENU1), DestroyMenu);
+        SetMenuDefaultItem(hMenu.get(), ID_FILE_OPEN, MF_BYCOMMAND);
+        TrackPopupMenu(hMenu.get(), TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON, x, y, 0, m_hWnd, nullptr);
+    }
+
+    void MainWindow::OnTrayCommand(int id)
+    {
+        // Queued so that nothing here, closing in particular, runs inside the window procedure
+        DispatcherQueue().TryEnqueue([strong = get_strong(), id]
+        {
+            if (strong->m_closed)
+                return;
+
+            switch (id)
+            {
+            case ID_FILE_OPEN:
+                strong->ShowMain();
+                break;
+            case ID_FILE_ABOUT:
+                strong->ShowMain();
+                strong->ShowAbout();
+                break;
+            case ID_FILE_EXIT:
+                if (strong->m_tip)
+                    strong->m_tip.Close();  // The app runs until every window is closed
+                strong->m_tip = nullptr;
+                strong->Close();
+                break;
+            }
+        });
+    }
+
+    void MainWindow::LoadSettings()
+    {
+        RECT rc = {};
+        GetWindowRect(m_hWnd, &rc);
+        const UINT dpi = GetDpiForWindow(m_hWnd);
+        int x = rc.left;
+        int y = rc.top;
+        int width = MulDiv(520, dpi, USER_DEFAULT_SCREEN_DPI);
+        int height = MulDiv(480, dpi, USER_DEFAULT_SCREEN_DPI);
+
+        auto hKey = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
+        RegOpenKey(HKEY_CURRENT_USER, REG_KEY, OutPtr(hKey));
+        if (hKey)
+        {
+            x = RegGetDWORD(hKey.get(), L"x", x);
+            y = RegGetDWORD(hKey.get(), L"y", y);
+            width = RegGetDWORD(hKey.get(), L"Width", width);
+            height = RegGetDWORD(hKey.get(), L"Height", height);
+
+            auto hKeyServices = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
+            RegOpenKey(hKey.get(), L"Services", OutPtr(hKeyServices));
+            if (hKeyServices)
+            {
+                WCHAR keyname[256];
+                DWORD len;
+                for (DWORD i = 0; len = ARRAYSIZE(keyname), RegEnumKeyEx(hKeyServices.get(), i, keyname, &len, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i)
+                {
+                    auto hKeyService = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
+                    RegOpenKey(hKeyServices.get(), keyname, OutPtr(hKeyService));
+                    if (!hKeyService)
+                        continue;
+
+                    Service s = {};
+                    s.name = RegGetString(hKeyService.get(), L"name", keyname);
+                    const std::wstring type = RegGetString(hKeyService.get(), L"type", L"");
+                    if (type == L"jenkins")
+                        s.type = ServiceType::JENKINS;
+                    else if (type == L"gitlab")
+                        s.type = ServiceType::GITLAB;
+                    else if (type == L"appveyor")
+                        s.type = ServiceType::APPVEYOR;
+                    s.url = RegGetString(hKeyService.get(), L"url", L"");
+                    s.authorization = RegGetString(hKeyService.get(), L"authorization", L"");
+                    s.token = RegGetString(hKeyService.get(), L"token", L"");
+                    m_services.push_back(s);
+                }
+            }
+        }
+
+        SetWindowPos(m_hWnd, NULL, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    void MainWindow::SavePosition() const
+    {
+        auto hKey = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
+        RegCreateKey(HKEY_CURRENT_USER, REG_KEY, OutPtr(hKey));
+        RECT rc = {};
+        if (hKey && GetWindowRect(m_hWnd, &rc))
+        {
+            RegSetDWORD(hKey.get(), L"x", rc.left);
+            RegSetDWORD(hKey.get(), L"y", rc.top);
+            RegSetDWORD(hKey.get(), L"Width", rc.right - rc.left);
+            RegSetDWORD(hKey.get(), L"Height", rc.bottom - rc.top);
+        }
+    }
+
+    void MainWindow::ShowMain()
+    {
+        if (m_closed)
+            return;
+        m_shown = true;
+        AppWindow().Show();
+        Activate();
+        SetForegroundWindow(m_hWnd);
+    }
+
+    fire_and_forget MainWindow::ShowAbout()
+    {
+        if (!Root().IsLoaded())
+        {
+            m_aboutPending = true;  // Continued in Root_Loaded
+            co_return;
+        }
+        if (m_aboutOpen)
+            co_return;
+
+        const auto lifetime = get_strong();
+        m_aboutOpen = true;
+
+        const auto makeLink = [](LPCWSTR text, LPCWSTR url)
+        {
+            HyperlinkButton link;
+            link.Content(box_value(text));
+            link.NavigateUri(Windows::Foundation::Uri(url));
+            link.Padding(ThicknessHelper::FromUniformLength(0));
+            return link;
+        };
+
+        Image image;
+        image.Source(CreateIconImage(IDI_MAIN));
+        image.Width(32);
+        image.Height(32);
+        image.HorizontalAlignment(HorizontalAlignment::Left);
+        TextBlock version;
+        version.Text(L"Version: " + GetFileVersion());
+
+        StackPanel panel;
+        panel.Spacing(8);
+        panel.Children().Append(image);
+        panel.Children().Append(version);
+        panel.Children().Append(makeLink(L"github.com/RadAd/RadBuildStatus", L"https://github.com/RadAd/RadBuildStatus"));
+        panel.Children().Append(makeLink(L"adamgates84+software@gmail.com", L"mailto:adamgates84+software@gmail.com"));
+
+        ContentDialog dialog;
+        dialog.XamlRoot(Root().XamlRoot());
+        dialog.Title(box_value(APP_NAME));
+        dialog.Content(panel);
+        dialog.CloseButtonText(L"Close");
+        dialog.DefaultButton(ContentDialogButton::Close);
+
+        try
+        {
+            co_await dialog.ShowAsync();
+        }
+        catch (const hresult_error&)
+        {
+            // The window was closed
+        }
+        m_aboutOpen = false;
+    }
+
+    fire_and_forget MainWindow::Refresh()
+    {
+        if (m_refreshing || m_closed)
+            co_return;
+
+        const auto lifetime = get_strong();
+        const auto dispatcher = DispatcherQueue();
+        const std::vector<Service> services = m_services;
+
+        m_refreshing = true;
+        RefreshProgress().Visibility(Visibility::Visible);
+
+        co_await resume_background();
+
+        std::vector<Job> jobs;
+        for (const Service& s : services)
+        {
+            const std::vector<Job> serviceJobs = GetJobs(s);    // Reports errors as a job
+            jobs.insert(jobs.end(), serviceJobs.begin(), serviceJobs.end());
+        }
+
+        // If this fails the application is closing
+        dispatcher.TryEnqueue([this, lifetime, jobs = std::move(jobs)]() mutable
+        {
+            m_refreshing = false;
+            if (m_closed)
+                return;
+
+            RefreshProgress().Visibility(Visibility::Collapsed);
+            m_jobs = std::move(jobs);
+            UpdateList();
+            UpdateIcon();
+        });
+    }
+
+    void MainWindow::UpdateList()
+    {
+        std::vector<Job> jobs = m_jobs;
+        std::stable_sort(jobs.begin(), jobs.end(), [this](const Job& a, const Job& b)
+        {
+            const Job& l = m_sortAscending ? a : b;
+            const Job& r = m_sortAscending ? b : a;
+            switch (m_sortColumn)
+            {
+            case SortColumn::NAME:      return lstrcmp(l.name.c_str(), r.name.c_str()) < 0;
+            case SortColumn::STATUS:    return lstrcmp(l.status.c_str(), r.status.c_str()) < 0;
+            case SortColumn::TIMESTAMP: return ToTicks(l.timestamp) < ToTicks(r.timestamp);
+            default:                    return false;
+            }
+        });
+
+        std::set<JobId> selected;
+        for (const Job& j : GetSelectedJobs())
+            selected.insert(GetId(j));
+
+        // Replacing the focused row would move the focus out of the list
+        const auto xamlRoot = Root().XamlRoot();
+        const bool rowFocused = xamlRoot && Input::FocusManager::GetFocusedElement(xamlRoot).try_as<ListViewItem>();
+        bool changed = false;
+
+        for (int g = 0; g < static_cast<int>(m_groups.size()); ++g)
+        {
+            const auto items = m_groups[g]->Items();
+
+            std::vector<IInspectable> newItems;
+            if (!m_groups[g]->IsCollapsed())
+            {
+                for (const Job& j : jobs)
+                {
+                    if (j.iGroupId == g)
+                        newItems.push_back(make<JobItem>(j, IsIgnored(j), GetIcon(j.iIcon)));
+                }
+            }
+
+            // Leave the group alone if nothing has changed, to keep the scroll position
+            const bool same = std::equal(begin(items), end(items), newItems.begin(), newItems.end(), [](IInspectable const& a, IInspectable const& b)
+            {
+                return get_self<JobItem>(a.as<RadBuildStatus::JobItem>())->IsSame(*get_self<JobItem>(b.as<RadBuildStatus::JobItem>()));
+            });
+            if (same)
+                continue;
+
+            changed = true;
+            items.ReplaceAll(newItems);
+            for (const IInspectable& item : newItems)
+            {
+                if (selected.find(GetId(get_self<JobItem>(item.as<RadBuildStatus::JobItem>())->GetJob())) != selected.end())
+                    JobList().SelectedItems().Append(item);
+            }
+        }
+
+        if (changed && rowFocused)
+        {
+            JobList().UpdateLayout();
+            JobList().Focus(FocusState::Programmatic);
+        }
+    }
+
+    void MainWindow::UpdateIcon()
+    {
+        std::map<DWORD, int> counts;
+        for (const Job& j : m_jobs)
+        {
+            if (IsIgnored(j))
+                continue;
+            ++counts[j.iIcon];
+        }
+
+        const DWORD icon = GetSummaryIcon(counts);
+        for (const DWORD size : { ICON_SMALL, ICON_BIG })
+            SendMessage(m_hWnd, WM_SETICON, size, (LPARAM) LoadIconImage(GetInstance(), MAKEINTRESOURCE(icon), size));
+
+        m_trayTitle = APP_NAME;
+        m_summary.clear();
+        for (const auto& line : SUMMARY_LINES)
+        {
+            const auto it = counts.find(line.icon);
+            if (it != counts.end())
+                m_summary.emplace_back(line.icon, Format(line.text, it->second));
+        }
+
+        // Not shown, see ShowTip, but it is still what a screen reader reads
+        for (const auto& line : m_summary)
+            m_trayTitle += L"\n" + line.second;
+        m_trayTitle.resize(std::min<size_t>(m_trayTitle.size(), ARRAYSIZE(NOTIFYICONDATA::szTip) - 1));
+        m_trayIcon.SetTitle(m_trayTitle.c_str());
+        m_trayIcon.Update();
+
+        if (m_tip && m_tip.AppWindow().IsVisible())
+            ShowTip();
+    }
+
+    // Shown in place of the standard tooltip, which can't have images
+    void MainWindow::ShowTip()
+    {
+        if (m_closed)
+            return;
+
+        NOTIFYICONIDENTIFIER id = { sizeof(id) };
+        id.hWnd = m_hWnd;
+        RECT icon = {};
+        if (FAILED(Shell_NotifyIconGetRect(&id, &icon)))
+            return;
+
+        HWND hWnd = NULL;
+        if (!m_tip)
+        {
+            m_tip = Window();
+            m_tip.SystemBackdrop(Media::DesktopAcrylicBackdrop());
+            m_tip.AppWindow().IsShownInSwitchers(false);
+            if (const auto presenter = m_tip.AppWindow().Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>())
+            {
+                presenter.IsAlwaysOnTop(true);
+                presenter.IsResizable(false);
+                presenter.SetBorderAndTitleBar(false, false);
+            }
+            check_hresult(m_tip.try_as<::IWindowNative>()->get_WindowHandle(&hWnd));
+            SetWindowLongPtr(hWnd, GWL_EXSTYLE, GetWindowLongPtr(hWnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+            // The presenter leaves a dialog frame behind
+            SetWindowLongPtr(hWnd, GWL_STYLE, GetWindowLongPtr(hWnd, GWL_STYLE) & ~(WS_CAPTION | WS_THICKFRAME));
+            SetWindowPos(hWnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUNDSMALL; // Ignored by Windows 10
+            DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+        }
+        else
+            check_hresult(m_tip.try_as<::IWindowNative>()->get_WindowHandle(&hWnd));
+
+        StackPanel panel;
+        panel.Padding(ThicknessHelper::FromLengths(12, 8, 12, 10));
+        panel.Spacing(4);
+        TextBlock title;
+        title.Text(APP_NAME);
+        title.FontWeight({ 600 });
+        panel.Children().Append(title);
+        for (const auto& line : m_summary)
+        {
+            Image image;
+            image.Source(GetIcon(line.first));
+            image.Width(16);
+            image.Height(16);
+            TextBlock text;
+            text.Text(line.second);
+            StackPanel row;
+            row.Orientation(Orientation::Horizontal);
+            row.Spacing(8);
+            row.Children().Append(image);
+            row.Children().Append(text);
+            panel.Children().Append(row);
+        }
+        m_tip.Content(panel);
+
+        // Move to the right monitor first, for its DPI
+        SetWindowPos(hWnd, NULL, icon.left, icon.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        const double scale = GetDpiForWindow(hWnd) / double(USER_DEFAULT_SCREEN_DPI);
+        const float infinity = std::numeric_limits<float>::infinity();
+        panel.Measure({ infinity, infinity });
+        const auto desired = panel.DesiredSize();
+        m_tip.AppWindow().Resize({ static_cast<int32_t>(std::ceil(desired.Width * scale)), static_cast<int32_t>(std::ceil(desired.Height * scale)) });
+
+        // Centred above the icon, or below if there is no room
+        const auto size = m_tip.AppWindow().Size();
+        const int gap = static_cast<int>(8 * scale);
+        MONITORINFO mi = { sizeof(mi) };
+        GetMonitorInfo(MonitorFromRect(&icon, MONITOR_DEFAULTTONEAREST), &mi);
+        const RECT& work = mi.rcWork;
+        int y = icon.top - gap - size.Height;
+        if (y < work.top)
+            y = icon.bottom + gap;
+        const int x = (icon.left + icon.right - size.Width) / 2;
+        SetWindowPos(hWnd, HWND_TOPMOST,
+            std::max<int>(work.left, std::min<int>(x, work.right - size.Width)),
+            std::max<int>(work.top, std::min<int>(y, work.bottom - size.Height)),
+            0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        m_tip.AppWindow().Show(false);
+    }
+
+    void MainWindow::HideTip()
+    {
+        if (m_tip && !m_closed)
+            m_tip.AppWindow().Hide();
+    }
+
+    void MainWindow::UpdateHeaders()
+    {
+        const auto update = [this](Button const& button, LPCWSTR text, SortColumn column)
+        {
+            std::wstring s = text;
+            if (m_sortColumn == column)
+                s += m_sortAscending ? L" \u25B2" : L" \u25BC";
+            button.Content(box_value(s));
+        };
+        update(NameHeader(), L"Name", SortColumn::NAME);
+        update(StatusHeader(), L"Status", SortColumn::STATUS);
+        update(TimestampHeader(), L"Timestamp", SortColumn::TIMESTAMP);
+    }
+
+    std::vector<Job> MainWindow::GetSelectedJobs()
+    {
+        std::vector<Job> jobs;
+        for (const auto& item : JobList().SelectedItems())
+        {
+            if (const auto job = item.try_as<RadBuildStatus::JobItem>())
+                jobs.push_back(get_self<JobItem>(job)->GetJob());
+        }
+        return jobs;
+    }
+
+    Media::ImageSource MainWindow::GetIcon(DWORD id)
+    {
+        if (id == IDI_MAIN)
+            id = IDI_ICON_INFO; // A service that could not be read
+
+        const auto it = m_icons.find(id);
+        if (it != m_icons.end())
+            return it->second;
+        return m_icons.emplace(id, CreateIconImage(id)).first->second;
+    }
+
+    void MainWindow::Root_Loaded(IInspectable const&, RoutedEventArgs const&)
+    {
+        JobList().Focus(FocusState::Programmatic);
+        if (m_aboutPending)
+        {
+            m_aboutPending = false;
+            ShowAbout();
+        }
+    }
+
+    void MainWindow::Root_SizeChanged(IInspectable const&, SizeChangedEventArgs const& e)
+    {
+        const bool wide = e.NewSize().Width >= WIDE_LAYOUT_WIDTH;
+        const auto itemTemplate = Root().Resources().Lookup(box_value(wide ? L"WideTemplate" : L"NarrowTemplate")).as<DataTemplate>();
+        if (JobList().ItemTemplate() == itemTemplate)
+            return;
+
+        JobList().ItemTemplate(itemTemplate);
+        TimestampColumn().Width(GridLengthHelper::FromPixels(wide ? 160 : 0));
+        TimestampHeader().Visibility(wide ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    void MainWindow::Header_Click(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        const SortColumn column = sender == NameHeader() ? SortColumn::NAME
+            : sender == StatusHeader() ? SortColumn::STATUS
+            : SortColumn::TIMESTAMP;
+        m_sortAscending = m_sortColumn == column ? !m_sortAscending : true;
+        m_sortColumn = column;
+        UpdateHeaders();
+        UpdateList();
+    }
+
+    void MainWindow::Group_Click(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        get_self<JobGroup>(sender.as<Button>().Tag().as<RadBuildStatus::JobGroup>())->ToggleCollapsed();
+        UpdateList();
+    }
+
+    void MainWindow::Goto_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        for (const Job& j : GetSelectedJobs())
+            OpenUrl(j.url);
+    }
+
+    void MainWindow::Ignore_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        // The menu item has already been toggled
+        const bool ignore = IgnoreItem().IsChecked();
+        for (const Job& j : GetSelectedJobs())
+        {
+            if (ignore)
+                m_ignored.insert(GetId(j));
+            else
+                m_ignored.erase(GetId(j));
+        }
+        m_ignoreChanged = true; // Continued in ItemMenu_Closed
+    }
+
+    void MainWindow::ItemMenu_Closed(IInspectable const&, IInspectable const&)
+    {
+        if (!m_ignoreChanged)
+            return;
+        m_ignoreChanged = false;
+
+        // Queued so that the menu has returned the focus to the row before the row is replaced
+        DispatcherQueue().TryEnqueue([strong = get_strong()]
+        {
+            if (strong->m_closed)
+                return;
+            strong->UpdateList();
+            strong->UpdateIcon();
+        });
+    }
+
+    void MainWindow::Refresh_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        Refresh();
+    }
+
+    void MainWindow::Refresh_Invoked(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        e.Handled(true);
+        Refresh();
+    }
+
+    void MainWindow::JobList_DoubleTapped(IInspectable const&, Input::DoubleTappedRoutedEventArgs const& e)
+    {
+        const auto element = e.OriginalSource().try_as<FrameworkElement>();
+        const auto item = element ? element.DataContext().try_as<RadBuildStatus::JobItem>() : nullptr;
+        if (item)
+            OpenUrl(get_self<JobItem>(item)->GetJob().url);
+    }
+
+    void MainWindow::JobList_ContextRequested(UIElement const&, Input::ContextRequestedEventArgs const& e)
+    {
+        const auto list = JobList();
+        Windows::Foundation::Point point = {};
+        const bool hasPoint = e.TryGetPosition(list, point);
+
+        // Right clicking outside of the selection selects just that item
+        if (const auto element = e.OriginalSource().try_as<FrameworkElement>(); element && hasPoint)
+        {
+            const auto item = element.DataContext().try_as<RadBuildStatus::JobItem>();
+            uint32_t index = 0;
+            if (item && !list.SelectedItems().IndexOf(item, index))
+                list.SelectedItem(item);
+        }
+
+        const std::vector<Job> selected = GetSelectedJobs();
+        GotoItem().IsEnabled(!selected.empty());
+        IgnoreItem().IsEnabled(!selected.empty());
+        IgnoreItem().IsChecked(std::any_of(selected.begin(), selected.end(), [this](const Job& j) { return IsIgnored(j); }));
+
+        if (hasPoint)
+            ItemMenu().ShowAt(list, point);
+        else
+            ItemMenu().ShowAt(list);
+        e.Handled(true);
+    }
+}
