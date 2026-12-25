@@ -7,6 +7,7 @@
 #include <mutex>
 #include <set>
 #include <tchar.h>
+#include <tuple>
 #include <nlohmann/json.hpp>
 #include "..\resource.h"
 #include "Rad/Log.h"
@@ -530,10 +531,10 @@ namespace
     std::vector<Job> GetGitHubJobs(const Service& s)
     {
         static std::mutex s_mutex;
-        static std::map<int, GitHub> s_accounts;    // By group, as each service has its own token and settings
+        static std::map<std::tuple<std::tstring, std::tstring, int>, GitHub> s_accounts;    // By everything that affects the results
 
         const std::lock_guard<std::mutex> lock(s_mutex);
-        return s_accounts[s.iGroupId].GetJobs(s);
+        return s_accounts[{ s.url, s.token, s.days }].GetJobs(s);
     }
 }
 

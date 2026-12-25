@@ -25,6 +25,7 @@ struct Job
 
 struct Service
 {
+    std::tstring key;   // Name of the registry key
     std::tstring name;
     ServiceType type;
     std::tstring url;

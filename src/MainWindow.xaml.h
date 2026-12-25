@@ -26,6 +26,7 @@ namespace winrt::RadBuildStatus::implementation
         void ItemMenu_Closed(Windows::Foundation::IInspectable const& sender, Windows::Foundation::IInspectable const& e);
         void Goto_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Ignore_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void Settings_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Refresh_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Refresh_Invoked(Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
         void JobList_DoubleTapped(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const& e);
@@ -42,10 +43,12 @@ namespace winrt::RadBuildStatus::implementation
         void OnTrayMenu(int x, int y);
         void OnTrayCommand(int id);
 
-        void LoadSettings();
+        void LoadPosition();
+        void ReloadServices();
         void SavePosition() const;
         void ShowMain();
         fire_and_forget ShowAbout();
+        void ShowSettings();
         void Refresh();
         fire_and_forget RefreshService(Service service);
         void UpdateList();
@@ -60,6 +63,7 @@ namespace winrt::RadBuildStatus::implementation
         bool m_shown = false;
         bool m_closed = false;
         size_t m_refreshing = 0;    // Number of services still loading
+        int m_generation = 0;       // Changes when the services are reloaded
         bool m_aboutPending = false;
         bool m_aboutOpen = false;
         bool m_ignoreChanged = false;
@@ -76,6 +80,7 @@ namespace winrt::RadBuildStatus::implementation
         std::wstring m_trayTitle;
         std::vector<std::pair<DWORD, std::wstring>> m_summary;  // Icon and text
         Microsoft::UI::Xaml::Window m_tip{ nullptr };
+        Microsoft::UI::Xaml::Window m_settings{ nullptr };
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_timer{ nullptr };
     };
 }

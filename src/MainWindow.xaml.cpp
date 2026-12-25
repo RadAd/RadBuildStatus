@@ -14,6 +14,8 @@
 #include <shellapi.h>
 #include <microsoft.ui.xaml.window.h>
 
+#include "Services.h"
+#include "SettingsWindow.xaml.h"
 #include "Rad/Format.h"
 #include "Rad/Log.h"
 #include "Rad/MemoryPlus.h"
@@ -28,7 +30,6 @@ using winrt::Windows::Foundation::IInspectable;
 namespace
 {
     constexpr LPCWSTR APP_NAME = L"Rad Build Status";
-    constexpr LPCWSTR REG_KEY = L"SOFTWARE\\RadSoft\\RadBuildStatus";
     constexpr double WIDE_LAYOUT_WIDTH = 480;
 
     HINSTANCE GetInstance()
@@ -171,19 +172,9 @@ namespace winrt::RadBuildStatus::implementation
             sender.Hide();
         });
 
-        LoadSettings();
+        LoadPosition();
+        ReloadServices();
 
-        const auto groups = single_threaded_observable_vector<IInspectable>();
-        for (Service& s : m_services)
-        {
-            s.iGroupId = static_cast<int>(m_groups.size());
-            m_groups.push_back(make_self<JobGroup>(hstring(s.name)));
-            groups.Append(*m_groups.back());
-        }
-        JobsSource().Source(groups);
-        JobList().ItemsSource(JobsSource().View());
-
-        UpdateIcon();
         check_bool(SetWindowSubclass(m_hWnd, SubclassProc, 0, reinterpret_cast<DWORD_PTR>(this)));
         // The window already exists so the handler has missed this message, it adds the icon
         m_trayIcon.HandleMessage(m_hWnd, WM_CREATE, 0, 0);
@@ -280,6 +271,9 @@ namespace winrt::RadBuildStatus::implementation
             case ID_FILE_OPEN:
                 strong->ShowMain();
                 break;
+            case ID_FILE_SETTINGS:
+                strong->ShowSettings();
+                break;
             case ID_FILE_ABOUT:
                 strong->ShowMain();
                 strong->ShowAbout();
@@ -288,13 +282,97 @@ namespace winrt::RadBuildStatus::implementation
                 if (strong->m_tip)
                     strong->m_tip.Close();  // The app runs until every window is closed
                 strong->m_tip = nullptr;
+                if (const auto settings = strong->m_settings)
+                    settings.Close();
                 strong->Close();
                 break;
             }
         });
     }
 
-    void MainWindow::LoadSettings()
+    // Read the services, keeping what is known about the ones that were already there
+    void MainWindow::ReloadServices()
+    {
+        const std::vector<Service> oldServices = std::move(m_services);
+        const auto oldGroups = std::move(m_groups);
+        const std::vector<Job> oldJobs = std::move(m_jobs);
+        const std::set<JobId> oldIgnored = std::move(m_ignored);
+        m_groups.clear();
+        m_jobs.clear();
+        m_ignored.clear();
+
+        m_services = LoadServices();
+        const auto groups = single_threaded_observable_vector<IInspectable>();
+        for (Service& s : m_services)
+        {
+            s.iGroupId = static_cast<int>(m_groups.size());
+            const auto group = make_self<JobGroup>(hstring(s.name));
+
+            const auto old = std::find_if(oldServices.begin(), oldServices.end(), [&s](const Service& o) { return o.key == s.key; });
+            if (old != oldServices.end() && old->type == s.type && old->url == s.url)
+            {
+                if (oldGroups[old->iGroupId]->IsCollapsed())
+                    group->ToggleCollapsed();
+                for (Job j : oldJobs)
+                {
+                    if (j.iGroupId == old->iGroupId)
+                    {
+                        j.iGroupId = s.iGroupId;
+                        m_jobs.push_back(j);
+                    }
+                }
+                for (const JobId& id : oldIgnored)
+                {
+                    if (id.second == old->iGroupId)
+                        m_ignored.insert({ id.first, s.iGroupId });
+                }
+            }
+
+            m_groups.push_back(group);
+            groups.Append(*group);
+        }
+        JobsSource().Source(groups);
+        JobList().ItemsSource(JobsSource().View());
+
+        // Forget any refresh in progress
+        ++m_generation;
+        m_refreshing = 0;
+        RefreshProgress().Visibility(Visibility::Collapsed);
+
+        UpdateList();
+        UpdateIcon();
+    }
+
+    void MainWindow::ShowSettings()
+    {
+        if (m_closed)
+            return;
+        if (!m_settings)
+        {
+            const RadBuildStatus::SettingsWindow settings = make<SettingsWindow>();
+            get_self<SettingsWindow>(settings)->SetOnSaved([weak = get_weak()]
+            {
+                const auto self = weak.get();
+                if (self && !self->m_closed)
+                {
+                    self->ReloadServices();
+                    self->Refresh();
+                }
+            });
+            m_settings = settings;
+            m_settings.Closed([weak = get_weak()](auto&&, auto&&)
+            {
+                if (const auto self = weak.get())
+                    self->m_settings = nullptr;
+            });
+        }
+        m_settings.Activate();
+        HWND hWnd = NULL;
+        check_hresult(m_settings.try_as<::IWindowNative>()->get_WindowHandle(&hWnd));
+        SetForegroundWindow(hWnd);
+    }
+
+    void MainWindow::LoadPosition()
     {
         RECT rc = {};
         GetWindowRect(m_hWnd, &rc);
@@ -312,38 +390,6 @@ namespace winrt::RadBuildStatus::implementation
             y = RegGetDWORD(hKey.get(), L"y", y);
             width = RegGetDWORD(hKey.get(), L"Width", width);
             height = RegGetDWORD(hKey.get(), L"Height", height);
-
-            auto hKeyServices = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
-            RegOpenKey(hKey.get(), L"Services", OutPtr(hKeyServices));
-            if (hKeyServices)
-            {
-                WCHAR keyname[256];
-                DWORD len;
-                for (DWORD i = 0; len = ARRAYSIZE(keyname), RegEnumKeyEx(hKeyServices.get(), i, keyname, &len, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i)
-                {
-                    auto hKeyService = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
-                    RegOpenKey(hKeyServices.get(), keyname, OutPtr(hKeyService));
-                    if (!hKeyService)
-                        continue;
-
-                    Service s = {};
-                    s.name = RegGetString(hKeyService.get(), L"name", keyname);
-                    const std::wstring type = RegGetString(hKeyService.get(), L"type", L"");
-                    if (type == L"jenkins")
-                        s.type = ServiceType::JENKINS;
-                    else if (type == L"gitlab")
-                        s.type = ServiceType::GITLAB;
-                    else if (type == L"appveyor")
-                        s.type = ServiceType::APPVEYOR;
-                    else if (type == L"github")
-                        s.type = ServiceType::GITHUB;
-                    s.url = RegGetString(hKeyService.get(), L"url", L"");
-                    s.authorization = RegGetString(hKeyService.get(), L"authorization", L"");
-                    s.token = RegGetString(hKeyService.get(), L"token", L"");
-                    s.days = RegGetDWORD(hKeyService.get(), L"days", 90);
-                    m_services.push_back(s);
-                }
-            }
         }
 
         SetWindowPos(m_hWnd, NULL, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -444,14 +490,18 @@ namespace winrt::RadBuildStatus::implementation
     {
         const auto lifetime = get_strong();
         const auto dispatcher = DispatcherQueue();
+        const int generation = m_generation;
 
         co_await resume_background();
 
         std::vector<Job> jobs = GetJobs(service);   // Reports errors as a job
 
         // If this fails the application is closing
-        dispatcher.TryEnqueue([this, lifetime, group = service.iGroupId, jobs = std::move(jobs)]
+        dispatcher.TryEnqueue([this, lifetime, generation, group = service.iGroupId, jobs = std::move(jobs)]
         {
+            if (generation != m_generation)
+                return;
+
             --m_refreshing;
             if (m_closed)
                 return;
@@ -761,6 +811,11 @@ namespace winrt::RadBuildStatus::implementation
             strong->UpdateList();
             strong->UpdateIcon();
         });
+    }
+
+    void MainWindow::Settings_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        ShowSettings();
     }
 
     void MainWindow::Refresh_Click(IInspectable const&, RoutedEventArgs const&)

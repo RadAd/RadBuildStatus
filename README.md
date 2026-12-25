@@ -33,8 +33,11 @@ Requires Windows 10 1809 or later and the [Windows App Runtime 2](https://learn.
  + Appveyor
  + GitHub Actions
 
+Add services with **Settings...** in the menu of the notification icon or the list.
+They are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services`, including tokens, which are not encrypted.
+
 ### GitHub Actions
-Add a key under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services` with these values:
+In Settings, add a service of type GitHub Actions. Its registry values are:
 
 | Name | Type | Value |
 |---|---|---|

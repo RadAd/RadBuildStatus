@@ -47,6 +47,8 @@
                 <ToggleMenuFlyoutItem x:Name="IgnoreItem" Text="Ignore" Click="Ignore_Click" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Refresh" Click="Refresh_Click" KeyboardAcceleratorTextOverride="F5" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="Settings..." Click="Settings_Click" />
             </MenuFlyout>
 
             <Style x:Key="HeaderButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
