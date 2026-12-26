@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: [master]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -31,6 +32,10 @@ jobs:
         with:
           submodules: true
 
+      - name: Set version
+        if: github.ref_type == 'tag'
+        run: .github/set-version.ps1 -Tag $env:GITHUB_REF_NAME
+
       - uses: microsoft/setup-msbuild@v3
 
       - name: Restore packages
@@ -50,3 +55,25 @@ jobs:
             !Bin/${{ matrix.output }}/**/*.pdb
             !Bin/${{ matrix.output }}/**/*.winmd
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+
+      - name: Zip
+        run: |
+          for name in RadBuildStatus-x64 RadBuildStatus-x86; do
+            test -f "$name/RadBuildStatus.exe"
+            (cd "$name" && zip -r "../$name.zip" .)
+          done
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" RadBuildStatus-x64.zip RadBuildStatus-x86.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

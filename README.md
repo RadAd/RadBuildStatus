@@ -41,7 +41,7 @@ To build:
 The last two are downloaded when following the steps in [Building](#building).
 
 ## Installing
-Download a [release](https://github.com/RadAd/RadBuildStatus/releases/latest), or the latest [build](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml?query=branch%3Amaster) of `master`: open the newest run and choose `RadBuildStatus-x64` or `RadBuildStatus-x86` under Artifacts. You need to be signed in to GitHub to download a build.
+Download `RadBuildStatus-x64.zip` or `RadBuildStatus-x86.zip` from the latest [release](https://github.com/RadAd/RadBuildStatus/releases/latest) and extract it, or the latest [build](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml?query=branch%3Amaster) of `master`: open the newest run and choose `RadBuildStatus-x64` or `RadBuildStatus-x86` under Artifacts. You need to be signed in to GitHub to download a build.
 
 Keep all of the files together, as `RadBuildStatus.exe` needs the others beside it.
 
@@ -87,3 +87,11 @@ See [Requirements](#requirements) for what needs to be installed first.
     msbuild RadBuildStatus.sln -restore -p:RestorePackagesConfig=true -p:Configuration=Release -p:Platform=x64
 
 Run `msbuild` from a Developer Command Prompt, or open `RadBuildStatus.sln` in Visual Studio, which restores the NuGet packages itself. The output is in `Bin\x64Release`.
+
+## Releasing
+Push a tag with the date, such as `v261226`, or `v261226.1` for another one on the same day:
+
+    git tag v261226
+    git push origin v261226
+
+GitHub Actions sets the version of the app from the tag, builds it, and publishes the release.
