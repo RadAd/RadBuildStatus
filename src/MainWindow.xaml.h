@@ -59,6 +59,8 @@ namespace winrt::RadBuildStatus::implementation
         void ScheduleRetry();
         void StartRefresh(const Service& s);
         fire_and_forget RefreshService(Service service);
+        void UpdateChecked();
+        void FindUnavailable(int group, const std::vector<Job>& jobs, bool unavailable);
         void FindChanges(const std::vector<Job>& jobs);
         void NotifyChanges();
         void OnNotificationClick();
@@ -75,6 +77,7 @@ namespace winrt::RadBuildStatus::implementation
         bool m_closed = false;
         std::set<int> m_refreshing; // Groups still loading
         std::map<int, Retry> m_retries; // Groups that have failed
+        std::map<int, int> m_failures;  // How many times in a row each group couldn't be read
         std::map<int, ULONGLONG> m_refreshed;   // When each group last started loading
         int m_generation = 0;       // Changes when the services are reloaded
         bool m_aboutPending = false;
@@ -90,7 +93,7 @@ namespace winrt::RadBuildStatus::implementation
 
         struct Change
         {
-            bool failed;    // Otherwise fixed
+            enum Kind { UNAVAILABLE, FAILED, FIXED } kind;  // The first is a service, and the others are builds
             std::wstring name;
             std::wstring url;
         };

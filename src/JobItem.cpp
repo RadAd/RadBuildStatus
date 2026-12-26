@@ -52,6 +52,33 @@ namespace winrt::RadBuildStatus::implementation
             && m_timestamp == other.m_timestamp;
     }
 
+    void JobGroup::SetReadTime(const SYSTEMTIME& readTime, bool failed)
+    {
+        m_readTime = readTime;
+        m_failed = failed;
+        UpdateChecked();
+    }
+
+    void JobGroup::UpdateChecked()
+    {
+        std::wstring checked;
+        if (m_readTime.wYear != 0)
+        {
+            SYSTEMTIME now = {};
+            GetLocalTime(&now);
+            WCHAR date[100] = L"";
+            WCHAR time[100] = L"";
+            if (now.wYear != m_readTime.wYear || now.wMonth != m_readTime.wMonth || now.wDay != m_readTime.wDay)
+                GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &m_readTime, nullptr, date, ARRAYSIZE(date), nullptr);
+            GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &m_readTime, nullptr, time, ARRAYSIZE(time));
+            checked = std::wstring(m_failed ? L"Not updated since " : L"Checked ") + date + (date[0] ? L" " : L"") + time;
+        }
+        if (m_checked == checked)
+            return;
+        m_checked = checked;
+        m_propertyChanged(*this, Data::PropertyChangedEventArgs{ L"Checked" });
+    }
+
     void JobGroup::ToggleCollapsed()
     {
         m_collapsed = !m_collapsed;

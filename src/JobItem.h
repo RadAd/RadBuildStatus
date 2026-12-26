@@ -35,15 +35,25 @@ namespace winrt::RadBuildStatus::implementation
         hstring Glyph() const { return m_collapsed ? L"\uE76C" : L"\uE70D"; }   // ChevronRight : ChevronDown
         Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> Items() const { return m_items; }
 
+        hstring Checked() const { return m_checked; }
+
         event_token PropertyChanged(Microsoft::UI::Xaml::Data::PropertyChangedEventHandler const& handler) { return m_propertyChanged.add(handler); }
         void PropertyChanged(event_token const& token) noexcept { m_propertyChanged.remove(token); }
 
         bool IsCollapsed() const { return m_collapsed; }
         void ToggleCollapsed();
 
+        const SYSTEMTIME& GetReadTime() const { return m_readTime; }
+        // When it was last read, and whether it has failed since
+        void SetReadTime(const SYSTEMTIME& readTime, bool failed);
+        void UpdateChecked();   // The text depends on the current date
+
     private:
         hstring m_name;
         bool m_collapsed = false;
+        SYSTEMTIME m_readTime = {};     // Local, or zero if it hasn't been
+        bool m_failed = false;
+        hstring m_checked;
         Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> m_items{ single_threaded_observable_vector<Windows::Foundation::IInspectable>() };
         event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_propertyChanged;
     };

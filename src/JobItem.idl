@@ -20,6 +20,7 @@ namespace RadBuildStatus
     {
         String Name { get; };
         String Glyph { get; };
+        String Checked { get; };
         Windows.Foundation.Collections.IObservableVector<IInspectable> Items { get; };
     }
 }

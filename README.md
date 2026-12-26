@@ -18,7 +18,7 @@ Shows the status of your CI builds in the Windows notification area.
 ## Features
 + Watches Jenkins, GitLab, Appveyor and GitHub Actions together
 + The notification icon shows the most important status, and pointing at it shows a summary
-+ Notifies you when a build fails or is fixed
++ Notifies you when a build fails or is fixed, or a service stops working
 + Can ignore the builds you don't care about, or show only the failures
 + Encrypts your access tokens
 
@@ -50,7 +50,7 @@ Keep all of the files together, as `RadBuildStatus.exe` needs the others beside 
 ## Using
 RadBuildStatus starts in the notification area. Double click the icon to show the list of builds, or right click it for the menu. Closing the list leaves it running, so use **Exit** in the menu to quit.
 
-Builds are checked every 5 minutes, which can be changed in Settings. With a longer time than that, a service with an error is tried again after 5 minutes, then 10, 20 and so on until it works. Press F5 in the list to check now.
+Builds are checked every 5 minutes, which can be changed in Settings. With a longer time than that, a service with an error is tried again after 5 minutes, then 10, 20 and so on until it works. Press F5 in the list to check now. The list shows when each service was last checked, and you are notified if one can't be read three times in a row.
 
 To start it when you sign in, tick **Start with Windows** in Settings.
 

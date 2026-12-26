@@ -111,12 +111,14 @@
                     </GroupStyle.HeaderContainerStyle>
                     <GroupStyle.HeaderTemplate>
                         <DataTemplate x:DataType="local:JobGroup">
-                            <Button Tag="{x:Bind}" Click="Group_Click" AutomationProperties.Name="{x:Bind Name}"
+                            <Button Tag="{x:Bind}" Click="Group_Click" AutomationProperties.Name="{x:Bind Name}" AutomationProperties.HelpText="{x:Bind Checked, Mode=OneWay}"
                                     Background="Transparent" BorderThickness="0" Padding="8,4"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="10" />
                                     <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="{x:Bind Checked, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </DataTemplate>

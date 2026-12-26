@@ -12,6 +12,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <wininet.h>
 #include <microsoft.ui.xaml.window.h>
 
 #include "Options.h"
@@ -31,6 +32,7 @@ using winrt::Windows::Foundation::IInspectable;
 namespace
 {
     constexpr LPCWSTR APP_NAME = L"Rad Build Status";
+    constexpr int UNAVAILABLE_FAILURES = 3;     // Before notifying that a service can't be read
     constexpr double WIDE_LAYOUT_WIDTH = 480;
 
     HINSTANCE GetInstance()
@@ -349,6 +351,7 @@ namespace winrt::RadBuildStatus::implementation
             {
                 if (oldGroups[old->iGroupId]->IsCollapsed())
                     group->ToggleCollapsed();
+                group->SetReadTime(oldGroups[old->iGroupId]->GetReadTime(), false);
                 for (Job j : oldJobs)
                 {
                     if (j.iGroupId == old->iGroupId)
@@ -382,6 +385,7 @@ namespace winrt::RadBuildStatus::implementation
         m_refreshing.clear();
         m_refreshed.clear();
         m_retries.clear();
+        m_failures.clear();
         ScheduleRetry();
         RefreshProgress().Visibility(Visibility::Collapsed);
 
@@ -461,6 +465,7 @@ namespace winrt::RadBuildStatus::implementation
         if (m_closed)
             return;
         m_shown = true;
+        UpdateChecked();
         AppWindow().Show();
         Activate();
         SetForegroundWindow(m_hWnd);
@@ -618,20 +623,52 @@ namespace winrt::RadBuildStatus::implementation
             if (m_refreshing.empty())
                 RefreshProgress().Visibility(Visibility::Collapsed);
             const auto isError = [](const Job& j) { return j.iIcon == IDI_MAIN; };
+            const bool unavailable = std::any_of(jobs.begin(), jobs.end(), [&isError](const Job& j) { return isError(j) && !j.partial; });
             if (std::any_of(jobs.begin(), jobs.end(), isError))
-            {
-                const bool partial = std::none_of(jobs.begin(), jobs.end(), [&isError](const Job& j) { return isError(j) && !j.partial; });
-                m_retries[group].Failed(GetTickCount64(), m_interval, partial);
-            }
+                m_retries[group].Failed(GetTickCount64(), m_interval, !unavailable);
             else
                 m_retries.erase(group);
             ScheduleRetry();
+            SYSTEMTIME readTime = m_groups[group]->GetReadTime();
+            if (!unavailable)
+                GetLocalTime(&readTime);
+            m_groups[group]->SetReadTime(readTime, unavailable);
+            UpdateChecked();
+            FindUnavailable(group, jobs, unavailable);
             FindChanges(jobs);
             m_jobs.erase(std::remove_if(m_jobs.begin(), m_jobs.end(), [group](const Job& j) { return j.iGroupId == group; }), m_jobs.end());
             m_jobs.insert(m_jobs.end(), jobs.begin(), jobs.end());
             UpdateList();
             UpdateIcon();
         });
+    }
+
+    void MainWindow::UpdateChecked()
+    {
+        for (const auto& group : m_groups)
+            group->UpdateChecked();
+    }
+
+    // Look for a service that has stopped working, once each time that it does
+    void MainWindow::FindUnavailable(int group, const std::vector<Job>& jobs, bool unavailable)
+    {
+        if (!unavailable)
+        {
+            m_failures.erase(group);
+            return;
+        }
+
+        // Nothing is wrong with the service when this computer is offline
+        DWORD flags = 0;
+        if (!InternetGetConnectedState(&flags, 0) || ++m_failures[group] != UNAVAILABLE_FAILURES)
+            return;
+
+        const auto error = std::find_if(jobs.begin(), jobs.end(), [](const Job& j) { return j.iIcon == IDI_MAIN && !j.partial; });
+        if (IsIgnored(*error))
+            return;
+        m_changes.push_back({ Change::UNAVAILABLE, std::wstring(m_groups[group]->Name()) + L": " + error->name });
+        if (!m_notifyTimer.IsRunning())
+            m_notifyTimer.Start();
     }
 
     // Look for builds that have failed or been fixed since the last refresh
@@ -664,7 +701,7 @@ namespace winrt::RadBuildStatus::implementation
             known->second = j->iIcon;
             const bool failed = j->iIcon == IDI_ICON_ERROR;
             if ((failed || old == IDI_ICON_ERROR) && !IsIgnored(*j))
-                m_changes.push_back({ failed, std::wstring(m_groups[j->iGroupId]->Name()) + L": " + j->name, j->url });
+                m_changes.push_back({ failed ? Change::FAILED : Change::FIXED, std::wstring(m_groups[j->iGroupId]->Name()) + L": " + j->name, j->url });
         }
 
         if (!m_changes.empty() && !m_notifyTimer.IsRunning())
@@ -679,30 +716,38 @@ namespace winrt::RadBuildStatus::implementation
             return;
 
         const int count = static_cast<int>(changes.size());
-        const int failed = static_cast<int>(std::count_if(changes.begin(), changes.end(), [](const Change& c) { return c.failed; }));
+        constexpr struct { Change::Kind kind; LPCWSTR one; LPCWSTR many; LPCWSTR mixed; LPCWSTR prefix; } KINDS[] = {
+            { Change::UNAVAILABLE, L"Service unavailable", L"%d services unavailable", L"%d unavailable", L"Unavailable: " },
+            { Change::FAILED,      L"Build failed",        L"%d builds failed",        L"%d failed",      L"Failed: " },
+            { Change::FIXED,       L"Build fixed",         L"%d builds fixed",         L"%d fixed",       L"Fixed: " },
+        };
 
         std::wstring title;
-        if (count == 1)
-            title = failed ? L"Build failed" : L"Build fixed";
-        else if (failed == count)
-            title = Format(L"%d builds failed", failed);
-        else if (failed == 0)
-            title = Format(L"%d builds fixed", count);
-        else
-            title = Format(L"%d failed, %d fixed", failed, count - failed);
+        bool mixed = false;
+        for (const auto& k : KINDS)
+        {
+            const int n = static_cast<int>(std::count_if(changes.begin(), changes.end(), [&k](const Change& c) { return c.kind == k.kind; }));
+            if (n == count)
+                title = n == 1 ? std::wstring(k.one) : Format(k.many, n);
+            else if (n > 0)
+            {
+                title += (mixed ? L", " : L"") + Format(k.mixed, n);
+                mixed = true;
+            }
+        }
 
         // There is only room for 255 characters
         constexpr int MAX_LINES = 4;
         constexpr size_t MAX_LENGTH = 55;
         std::wstring text;
         int lines = 0;
-        for (const bool showFailed : { true, false })
+        for (const auto& k : KINDS)
         {
             for (const Change& c : changes)
             {
-                if (c.failed != showFailed || lines == MAX_LINES)
+                if (c.kind != k.kind || lines == MAX_LINES)
                     continue;
-                std::wstring line = failed > 0 && failed < count ? (c.failed ? L"Failed: " : L"Fixed: ") + c.name : c.name;
+                std::wstring line = mixed ? k.prefix + c.name : c.name;
                 if (count > 1 && line.size() > MAX_LENGTH)
                     line = line.substr(0, MAX_LENGTH - 1) + L"\u2026";
                 text += (lines++ > 0 ? L"\n" : L"") + line;
@@ -717,7 +762,8 @@ namespace winrt::RadBuildStatus::implementation
         m_notifyUrl = count == 1 && onlyOne ? changes.front().url : L"";
         m_notifyTime = now;
 
-        m_trayIcon.Notify(title.c_str(), text.c_str(), LoadIconImage(GetInstance(), MAKEINTRESOURCE(failed > 0 ? IDI_ICON_ERROR : IDI_ICON_OK), ICON_BIG));
+        const bool allFixed = std::all_of(changes.begin(), changes.end(), [](const Change& c) { return c.kind == Change::FIXED; });
+        m_trayIcon.Notify(title.c_str(), text.c_str(), LoadIconImage(GetInstance(), MAKEINTRESOURCE(allFixed ? IDI_ICON_OK : IDI_ICON_ERROR), ICON_BIG));
     }
 
     void MainWindow::OnNotificationClick()
