@@ -264,6 +264,40 @@ namespace
         CHECK_TRUE(known.size() == 2 && known[1].name.find(L"->") == std::wstring::npos);
     }
 
+    // Whether each error is only for some of the account
+    void TestGitHubErrors()
+    {
+        std::string url;
+        Service s = {};
+        {
+            // One reply is always cut off, and another repository is refused
+            Server server([&url](const Request& r) -> Response
+            {
+                if (r.path == "/repos")
+                    return { "[" + Repo(url, "/a", "a", 0) + "," + Repo(url, "/b", "b", 0) + "," + Repo(url, "/c", "c", 0) + "]" };
+                if (r.path == "/b/actions/workflows")
+                    return { "", 403 };
+                if (r.path.find("/workflows") != std::string::npos)
+                    return { R"({"workflows":[{"id":1,"name":"CI","state":"active"}]})" };
+                Response response = { Runs(1, Run(100, 1, "success", "me/c")) };
+                response.cut = r.path == "/a/actions/runs" ? 10 : 0;
+                return response;
+            });
+            url = server.Url();
+            s = MakeService(ServiceType::GITHUB, url + "/repos");
+
+            const auto jobs = GetJobs(s);
+            CHECK_TRUE(jobs.size() == 3 && Icon(jobs, L"c: CI") == IDI_ICON_OK);
+            CHECK_TRUE(std::count_if(jobs.begin(), jobs.end(), [](const Job& j) { return j.iIcon == IDI_MAIN && j.partial; }) == 2);
+            CHECK_TRUE(std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.name.find(L"a: The connection was lost") == 0; }));
+        }
+
+        // Now none of it can be reached
+        const auto jobs = GetJobs(s);
+        CHECK_TRUE(Icon(jobs, L"c: CI") == IDI_ICON_OK);
+        CHECK_TRUE(std::count_if(jobs.begin(), jobs.end(), [](const Job& j) { return j.iIcon == IDI_MAIN && !j.partial; }) == 1);
+    }
+
     void TestRetry()
     {
         const uint64_t start = 1000;
@@ -292,6 +326,27 @@ namespace
         early.Failed(start, 60);
         early.Failed(start + Retry::MINUTE, 60);
         CHECK_TRUE(early.GetDue() == start + 6 * Retry::MINUTE);
+
+        // Part of it stays broken for long enough to stop retrying, then none of it can be reached
+        Retry partial;
+        for (int i = 0; i < 10; ++i)
+            partial.Failed(start + i * 1440 * Retry::MINUTE, 1440, true);
+        CHECK_TRUE(partial.GetDue() == 0);
+        now = start + 20 * 1440 * Retry::MINUTE;
+        partial.Failed(now, 1440);
+        CHECK_TRUE(partial.GetDue() == now + 5 * Retry::MINUTE);
+        partial.Failed(partial.GetDue(), 1440);
+        CHECK_TRUE(partial.GetDue() == now + 15 * Retry::MINUTE);
+
+        // The first is loading, and the second became due without being started
+        std::map<int, Retry> retries;
+        CHECK_TRUE(GetNextRetry(retries, {}) == 0);
+        retries[1].Failed(start, 60);
+        retries[2].Failed(start + 150, 60);
+        retries[3].Failed(start, 5);
+        CHECK_TRUE(GetNextRetry(retries, {}) == start + 5 * Retry::MINUTE);
+        CHECK_TRUE(GetNextRetry(retries, { 1 }) == start + 150 + 5 * Retry::MINUTE);
+        CHECK_TRUE(GetNextRetry(retries, { 1, 2 }) == 0);
 
         Retry frequent;
         frequent.Failed(start, 5);
@@ -529,6 +584,7 @@ int main()
         { "Appveyor", TestAppveyor },
         { "Wrong URL", TestWrongUrl },
         { "No connection", TestNoConnection },
+        { "GitHub errors", TestGitHubErrors },
         { "Retry", TestRetry },
         { "GitHub", TestGitHub },
         { "GitHub request limit", TestGitHubLimit },

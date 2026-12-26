@@ -23,6 +23,7 @@ namespace
 {
 
     constexpr const char* UNEXPECTED = "Unexpected response";
+    constexpr const char* CUT_OFF = "The connection was lost before the whole reply arrived";
     constexpr const char* BAD_TOKEN = "The token can't be read on this computer. Enter it again in Settings.";
     // Without a token there are only enough requests to list the repositories this often
     constexpr int MIN_MINUTES_NO_TOKEN = 5;
@@ -105,7 +106,7 @@ namespace
                 for (;;)
                 {
                     if (!InternetReadFile(hURL.get(), buf, (DWORD) sizeof(buf), &dwBytesRead))
-                        throw WinError({ GetLastError(), TEXT("Wininet.dll"), __FUNCTIONW__ });
+                        throw std::runtime_error(CUT_OFF);  // Not a WinError, as the server can be reached
                     if (dwBytesRead == 0)
                         break;
                     ret.append(buf, dwBytesRead);
@@ -113,7 +114,7 @@ namespace
 
                 const std::tstring length = GetHeader(hURL.get(), TEXT("Content-Length"));
                 if (!length.empty() && ret.size() < _tcstoull(length.c_str(), nullptr, 10))
-                    throw WinError({ ERROR_INTERNET_CONNECTION_ABORTED, TEXT("Wininet.dll"), __FUNCTIONW__ });
+                    throw std::runtime_error(CUT_OFF);
             }
         }
         else
@@ -232,6 +233,7 @@ namespace
             m_refreshInterval = s.token.empty() ? (std::max)(MIN_MINUTES_NO_TOKEN, s_refreshInterval.load()) : s_refreshInterval.load();
 
             std::wstring error; // For the whole account
+            bool partial = false;
             try
             {
                 LoadRepos(s);
@@ -241,6 +243,7 @@ namespace
                 if (m_repos.empty())
                     throw;
                 error = e.limited ? L"Too many requests to GitHub" : FromUtf8(e.what());
+                partial = e.limited;
             }
             catch (const WinError& e)
             {
@@ -256,7 +259,7 @@ namespace
             }
 
             if (error.empty())
-                error = LoadRuns();
+                error = LoadRuns(partial);
 
             std::vector<Job> jobs;
             int unchecked = 0;
@@ -271,14 +274,20 @@ namespace
                     jobs.back().iGroupId = s.iGroupId;
                 }
                 if (!r.error.empty())
+                {
                     jobs.push_back(MakeError(s, name + L": " + r.error));
+                    jobs.back().partial = true;
+                }
                 else if (!r.complete || GetAge(r.fetched) > 2ULL * m_interval)
                     ++unchecked;
             }
             if (unchecked > 0)
                 error += Format(L"%s%d %s not up to date", error.empty() ? L"" : L". ", unchecked, unchecked == 1 ? L"repository is" : L"repositories are");
             if (!error.empty())
+            {
                 jobs.push_back(MakeError(s, error));
+                jobs.back().partial = partial;
+            }
             return jobs;
         }
 
@@ -437,8 +446,9 @@ namespace
         }
 
         // Update the repositories that need it. Returns an error if they could not all be done.
-        std::wstring LoadRuns()
+        std::wstring LoadRuns(bool& partial)
         {
+            partial = true;
             std::vector<std::pair<const std::string, Repo>*> missing;
             std::vector<std::pair<const std::string, Repo>*> due;
             for (auto& it : m_repos)
@@ -475,6 +485,7 @@ namespace
             }
             catch (const WinError& e)   // No connection
             {
+                partial = false;
                 return GetMessageText(e);
             }
             return {};

@@ -571,23 +571,16 @@ namespace winrt::RadBuildStatus::implementation
         ScheduleRetry();
     }
 
-    // Any that are due are already loading, and will be scheduled again if they fail
     void MainWindow::ScheduleRetry()
     {
         if (!m_retryTimer)
             return;
-        const ULONGLONG now = GetTickCount64();
-        ULONGLONG next = 0;
-        for (const auto& r : m_retries)
-        {
-            const ULONGLONG due = r.second.GetDue();
-            if (due > now && (next == 0 || due < next))
-                next = due;
-        }
+        const ULONGLONG next = GetNextRetry(m_retries, m_refreshing);
         m_retryTimer.Stop();
         if (next == 0)
             return;
-        m_retryTimer.Interval(std::chrono::milliseconds(next - now + 100));     // The clock may be behind the timer
+        const ULONGLONG now = GetTickCount64();
+        m_retryTimer.Interval(std::chrono::milliseconds((next > now ? next - now : 0) + 100));     // The clock may be behind the timer
         m_retryTimer.Start();
     }
 
@@ -624,8 +617,12 @@ namespace winrt::RadBuildStatus::implementation
 
             if (m_refreshing.empty())
                 RefreshProgress().Visibility(Visibility::Collapsed);
-            if (std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.iIcon == IDI_MAIN; }))
-                m_retries[group].Failed(GetTickCount64(), m_interval);
+            const auto isError = [](const Job& j) { return j.iIcon == IDI_MAIN; };
+            if (std::any_of(jobs.begin(), jobs.end(), isError))
+            {
+                const bool partial = std::none_of(jobs.begin(), jobs.end(), [&isError](const Job& j) { return isError(j) && !j.partial; });
+                m_retries[group].Failed(GetTickCount64(), m_interval, partial);
+            }
             else
                 m_retries.erase(group);
             ScheduleRetry();

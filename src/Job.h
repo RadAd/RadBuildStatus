@@ -22,6 +22,7 @@ struct Job
     std::tstring url;
     std::tstring status;
     SYSTEMTIME timestamp;
+    bool partial;   // An error that only affects some of the service
 };
 
 struct Service
