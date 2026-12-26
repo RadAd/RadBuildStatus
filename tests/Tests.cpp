@@ -224,6 +224,44 @@ namespace
         CHECK_TRUE(server.Count("/stale/actions/workflows") == 0);
     }
 
+    // Only these are tried again early
+    void TestNoConnection()
+    {
+        const auto isNoConnection = [](const std::vector<Job>& jobs) { return std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.noConnection; }); };
+
+        std::string url;
+        Service github = {};
+        {
+            Server server([&url](const Request& r) -> Response
+            {
+                if (r.path == "/repos")
+                    return { "[" + Repo(url, "/app", "app", 0) + "]" };
+                if (r.path == "/app/actions/workflows")
+                    return { R"({"workflows":[{"id":1,"name":"CI","state":"active"}]})" };
+                if (r.path == "/app/actions/runs")
+                    return { Runs(1, Run(100, 1, "success")) };
+                if (r.path == "/limited")
+                    return { "", 403, "X-RateLimit-Remaining: 0\r\n" };
+                if (r.path == "/html")
+                    return { "<html>Sign in</html>" };
+                return { "", 401 };
+            });
+            url = server.Url();
+
+            CHECK_TRUE(!isNoConnection(GetJobs(MakeService(ServiceType::GITLAB, url + "/denied"))));
+            CHECK_TRUE(!isNoConnection(GetJobs(MakeService(ServiceType::GITLAB, url + "/html"))));
+            CHECK_TRUE(!isNoConnection(GetJobs(MakeService(ServiceType::GITHUB, url + "/limited"))));
+            github = MakeService(ServiceType::GITHUB, url + "/repos");
+            const auto jobs = GetJobs(github);
+            CHECK_TRUE(Icon(jobs, L"app: CI") == IDI_ICON_OK && !isNoConnection(jobs));
+        }
+
+        // The server has gone. GitHub still shows what it knew.
+        CHECK_TRUE(isNoConnection(GetJobs(MakeService(ServiceType::GITLAB, url + "/denied"))));
+        const auto jobs = GetJobs(github);
+        CHECK_TRUE(Icon(jobs, L"app: CI") == IDI_ICON_OK && isNoConnection(jobs));
+    }
+
     void TestGitHubLimit()
     {
         std::string url;
@@ -454,6 +492,7 @@ int main()
         { "GitLab", TestGitlab },
         { "Appveyor", TestAppveyor },
         { "Wrong URL", TestWrongUrl },
+        { "No connection", TestNoConnection },
         { "GitHub", TestGitHub },
         { "GitHub request limit", TestGitHubLimit },
         { "GitHub test button", TestGitHubTest },

@@ -126,6 +126,25 @@ namespace
         return ret;
     }
 
+    // Others, such as a bad certificate or URL, won't fix themselves
+    bool IsNoConnection(const WinError& e)
+    {
+        switch (e.dwError)
+        {
+        case ERROR_INTERNET_TIMEOUT:
+        case ERROR_INTERNET_NAME_NOT_RESOLVED:
+        case ERROR_INTERNET_CANNOT_CONNECT:
+        case ERROR_INTERNET_CONNECTION_ABORTED:
+        case ERROR_INTERNET_CONNECTION_RESET:
+        case ERROR_INTERNET_DISCONNECTED:
+        case ERROR_INTERNET_SERVER_UNREACHABLE:
+        case ERROR_INTERNET_PROXY_SERVER_UNREACHABLE:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     SYSTEMTIME ConvertFromISO8601(const std::string& strTimestamp)
     {
         SYSTEMTIME timestamp_utc = {};
@@ -213,6 +232,7 @@ namespace
             m_refreshInterval = s.token.empty() ? (std::max)(MIN_MINUTES_NO_TOKEN, s_refreshInterval.load()) : s_refreshInterval.load();
 
             std::wstring error; // For the whole account
+            m_noConnection = false;
             try
             {
                 LoadRepos(s);
@@ -228,6 +248,7 @@ namespace
                 if (m_repos.empty())
                     throw;
                 error = e.getMessage();
+                m_noConnection = IsNoConnection(e);
             }
             catch (const std::exception& e)
             {
@@ -259,7 +280,10 @@ namespace
             if (unchecked > 0)
                 error += Format(L"%s%d %s not up to date", error.empty() ? L"" : L". ", unchecked, unchecked == 1 ? L"repository is" : L"repositories are");
             if (!error.empty())
+            {
                 jobs.push_back(MakeError(s, error));
+                jobs.back().noConnection = m_noConnection;
+            }
             return jobs;
         }
 
@@ -456,6 +480,7 @@ namespace
             }
             catch (const WinError& e)   // No connection
             {
+                m_noConnection = IsNoConnection(e);
                 return e.getMessage();
             }
             return {};
@@ -614,6 +639,7 @@ namespace
         std::map<std::tstring, std::tstring> m_headers;
         ULONGLONG m_interval = 60;  // Minutes between checks of a repository that doesn't seem to have changed
         int m_refreshInterval = 5;  // Minutes between calls to GetJobs
+        bool m_noConnection = false;
         RequestLimit m_limit;
         std::map<std::string, Repo> m_repos;    // By API url
         std::map<std::string, int> m_names;     // Number of repositories with each name
@@ -876,6 +902,7 @@ std::vector<Job> GetJobs(const Service& s)
         Job j = {};
         j.iGroupId = s.iGroupId;
         j.name = e.getMessage();
+        j.noConnection = IsNoConnection(e);
         j.status = TEXT("Error");
         j.iIcon = IDI_MAIN;
         jobs.push_back(j);

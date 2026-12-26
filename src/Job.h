@@ -22,6 +22,7 @@ struct Job
     std::tstring url;
     std::tstring status;
     SYSTEMTIME timestamp;
+    bool noConnection;  // An error from not reaching the server, which may only be for now
 };
 
 struct Service

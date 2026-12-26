@@ -31,7 +31,7 @@ using winrt::Windows::Foundation::IInspectable;
 namespace
 {
     constexpr LPCWSTR APP_NAME = L"Rad Build Status";
-    constexpr int RETRY_INTERVAL = 5;   // Minutes until a service that couldn't be read is tried again
+    constexpr int RETRY_INTERVAL = 5;   // Minutes until a service that couldn't be connected to is tried again
     constexpr double WIDE_LAYOUT_WIDTH = 480;
 
     HINSTANCE GetInstance()
@@ -607,8 +607,9 @@ namespace winrt::RadBuildStatus::implementation
 
             if (m_refreshing.empty())
                 RefreshProgress().Visibility(Visibility::Collapsed);
-            const bool failed = std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.iIcon == IDI_MAIN; });
-            if (failed && m_interval > RETRY_INTERVAL)
+            // Only this, as other errors are likely to stay, and asking again could use up what GitHub allows
+            const bool noConnection = std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.noConnection; });
+            if (noConnection && m_interval > RETRY_INTERVAL)
             {
                 m_failed.insert(group);
                 if (!m_retryTimer.IsRunning())
