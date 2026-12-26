@@ -51,6 +51,25 @@ namespace
     {
         return _wcsnicmp(url.c_str(), L"https://", 8) == 0 || _wcsnicmp(url.c_str(), L"http://", 7) == 0;
     }
+
+    void TrimService(Service& s)
+    {
+        s.name = Trim(s.name);
+        s.url = Trim(s.url);
+        GetToken(s) = Trim(GetToken(s));
+    }
+
+    // Returns null if there is nothing wrong
+    LPCWSTR GetError(const Service& s)
+    {
+        if (s.name.empty())
+            return L"Enter a name.";
+        if (s.type == ServiceType::NONE)
+            return L"Choose a type.";
+        if (!IsWebUrl(s.url))
+            return L"Enter a URL starting with https:// or http://";
+        return nullptr;
+    }
 }
 
 namespace winrt::RadBuildStatus::implementation
@@ -72,8 +91,14 @@ namespace winrt::RadBuildStatus::implementation
         const auto work = Microsoft::UI::Windowing::DisplayArea::GetFromWindowId(appWindow.Id(), Microsoft::UI::Windowing::DisplayAreaFallback::Nearest).WorkArea();
         const UINT dpi = GetDpiForWindow(hWnd);
         const int width = std::min<int>(MulDiv(680, dpi, USER_DEFAULT_SCREEN_DPI), work.Width);
-        const int height = std::min<int>(MulDiv(540, dpi, USER_DEFAULT_SCREEN_DPI), work.Height);
+        const int height = std::min<int>(MulDiv(600, dpi, USER_DEFAULT_SCREEN_DPI), work.Height);
         appWindow.MoveAndResize({ work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height });
+
+        Closed([weak = get_weak()](auto&&, auto&&)
+        {
+            if (const auto self = weak.get())
+                self->m_closed = true;
+        });
 
         m_original = LoadServices();
         m_services = m_original;
@@ -101,6 +126,7 @@ namespace winrt::RadBuildStatus::implementation
     void SettingsWindow::UpdateForm()
     {
         CommitDays();
+        ClearTest();
         Service* const s = GetSelected();
         m_formIndex = s ? ServiceList().SelectedIndex() : -1;
         RemoveButton().IsEnabled(s != nullptr);
@@ -213,21 +239,26 @@ namespace winrt::RadBuildStatus::implementation
         s->authorization.clear();
         s->token.clear();
         TokenBox().Password(L"");
+        ClearTest();
         UpdateType(s->type);
     }
 
     void SettingsWindow::UrlBox_TextChanged(IInspectable const&, TextChangedEventArgs const&)
     {
         Service* const s = GetSelected();
-        if (!m_updating && s)
-            s->url = UrlBox().Text();
+        if (m_updating || !s || s->url == UrlBox().Text())
+            return;
+        s->url = UrlBox().Text();
+        ClearTest();
     }
 
     void SettingsWindow::TokenBox_PasswordChanged(IInspectable const&, RoutedEventArgs const&)
     {
         Service* const s = GetSelected();
-        if (!m_updating && s)
-            GetToken(*s) = TokenBox().Password();
+        if (m_updating || !s || GetToken(*s) == TokenBox().Password())
+            return;
+        GetToken(*s) = TokenBox().Password();
+        ClearTest();
     }
 
     void SettingsWindow::DaysBox_ValueChanged(NumberBox const&, NumberBoxValueChangedEventArgs const& e)
@@ -237,8 +268,65 @@ namespace winrt::RadBuildStatus::implementation
         Service* const s = &m_services[m_formIndex];
         if (std::isnan(e.NewValue()))
             DaysBox().Value(s->days);   // It was cleared
-        else
+        else if (s->days != static_cast<int>(e.NewValue()))
+        {
             s->days = static_cast<int>(e.NewValue());
+            ClearTest();
+        }
+    }
+
+    void SettingsWindow::ClearTest()
+    {
+        ++m_test;
+        TestProgress().IsActive(false);
+        TestBar().IsOpen(false);
+    }
+
+    // Tries the service as it is in the form, without saving it
+    fire_and_forget SettingsWindow::Test_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (TestProgress().IsActive())  // Not disabled, as that would move the focus to Save
+            co_return;
+
+        const auto lifetime = get_strong();
+        CommitDays();
+        ClearTest();
+        if (!GetSelected())
+            co_return;
+
+        const auto showResult = [this](const TestResult& result)
+        {
+            TestBar().Severity(result.ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
+            TestBar().Message(result.message);
+            TestBar().IsOpen(true);
+            TestBar().UpdateLayout();
+            TestBar().StartBringIntoView();
+        };
+
+        Service service = *GetSelected();
+        TrimService(service);
+        if (const LPCWSTR error = GetError(service))
+        {
+            showResult({ false, error });
+            co_return;
+        }
+
+        TestProgress().IsActive(true);
+        const int test = m_test;
+        const auto dispatcher = DispatcherQueue();
+
+        co_await resume_background();
+
+        const TestResult result = TestService(service);
+
+        // If this fails the application is closing
+        dispatcher.TryEnqueue([this, lifetime, test, showResult, result]
+        {
+            if (m_closed || test != m_test)
+                return;
+            ClearTest();
+            showResult(result);
+        });
     }
 
     void SettingsWindow::Save_Click(IInspectable const&, RoutedEventArgs const&)
@@ -249,17 +337,8 @@ namespace winrt::RadBuildStatus::implementation
         for (size_t i = 0; i < m_services.size(); ++i)
         {
             Service& s = m_services[i];
-            s.name = Trim(s.name);
-            s.url = Trim(s.url);
-            GetToken(s) = Trim(GetToken(s));
-
-            LPCWSTR error = nullptr;
-            if (s.name.empty())
-                error = L"Enter a name.";
-            else if (s.type == ServiceType::NONE)
-                error = L"Choose a type.";
-            else if (!IsWebUrl(s.url))
-                error = L"Enter a URL starting with https:// or http://";
+            TrimService(s);
+            const LPCWSTR error = GetError(s);
             if (error)
             {
                 ServiceList().SelectedIndex(static_cast<int>(i));

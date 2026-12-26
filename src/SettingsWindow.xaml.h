@@ -25,6 +25,7 @@ namespace winrt::RadBuildStatus::implementation
         void UrlBox_TextChanged(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const& e);
         void TokenBox_PasswordChanged(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void DaysBox_ValueChanged(Microsoft::UI::Xaml::Controls::NumberBox const& sender, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const& e);
+        fire_and_forget Test_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Save_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Cancel_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
@@ -33,6 +34,7 @@ namespace winrt::RadBuildStatus::implementation
         void AddItem(const Service& s);
         void UpdateForm();
         void CommitDays();
+        void ClearTest();
         void UpdateType(ServiceType type);
         void ShowError(hstring const& message);
 
@@ -40,6 +42,8 @@ namespace winrt::RadBuildStatus::implementation
         std::vector<Service> m_services;    // Same order as ServiceList
         std::function<void()> m_onSaved;
         int m_formIndex = -1;       // Service that the form is showing
+        int m_test = 0;             // Changes when the result of a test is no longer wanted
+        bool m_closed = false;
         bool m_updating = false;    // The form is being filled in, so ignore its events
     };
 }

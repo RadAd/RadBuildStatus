@@ -37,3 +37,12 @@ struct Service
 };
 
 std::vector<Job> GetJobs(const Service& s);
+
+struct TestResult
+{
+    bool ok;
+    std::wstring message;
+};
+
+// Check that a service can be read, without affecting what GetJobs knows about it
+TestResult TestService(const Service& s);

@@ -52,6 +52,11 @@
                 <PasswordBox x:Name="TokenBox" Header="Token" PasswordChanged="TokenBox_PasswordChanged" />
                 <NumberBox x:Name="DaysBox" Header="Skip repositories with no pushes for this many days" Minimum="1" Maximum="3650"
                            SpinButtonPlacementMode="Inline" ValueChanged="DaysBox_ValueChanged" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button x:Name="TestButton" Content="Test" MinWidth="96" Click="Test_Click" />
+                    <ProgressRing x:Name="TestProgress" Width="20" Height="20" IsActive="False" AutomationProperties.Name="Testing" />
+                </StackPanel>
+                <InfoBar x:Name="TestBar" IsClosable="False" />
             </StackPanel>
         </ScrollViewer>
 

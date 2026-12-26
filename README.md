@@ -53,7 +53,7 @@ Builds are checked every 5 minutes. Press F5 in the list to check now.
 Double click a build to open it in your browser. To stop a build affecting the icon and showing notifications, right click it and choose **Ignore**.
 
 ## Adding services
-Choose **Settings...** in the menu of the icon or the list, then **Add**.
+Choose **Settings...** in the menu of the icon or the list, then **Add**. **Test** checks the URL and token before you save.
 
 | Type | URL | Token |
 |---|---|---|

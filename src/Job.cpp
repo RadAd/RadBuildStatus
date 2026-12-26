@@ -200,11 +200,7 @@ namespace
     public:
         std::vector<Job> GetJobs(const Service& s)
         {
-            m_headers.clear();
-            m_headers[TEXT("Accept")] = TEXT("application/vnd.github+json");
-            m_headers[TEXT("X-GitHub-Api-Version")] = TEXT("2022-11-28");
-            if (!s.token.empty())
-                m_headers[TEXT("Authorization")] = TEXT("Bearer ") + s.token;
+            m_headers = GetHeaders(s);
             m_interval = s.token.empty() ? 60 : 15;
 
             std::wstring error; // For the whole account
@@ -258,6 +254,40 @@ namespace
             return jobs;
         }
 
+        // Only uses two requests, as there may not be many left
+        static TestResult Test(const Service& s)
+        {
+            const auto headers = GetHeaders(s);
+            const json data = json::parse(LoadUrl(GetReposUrl(s).c_str(), headers));
+            if (!data.is_array())
+                return { false, L"The reply was not a list of repositories. Check the URL." };
+
+            int active = 0;
+            const json* check = nullptr;    // A private one if possible, as that needs the token to have permission
+            for (const auto& repo : data)
+            {
+                if (!IsWanted(repo, s))
+                    continue;
+                ++active;
+                if (!check || (repo.at("private").get<bool>() && !check->at("private").get<bool>()))
+                    check = &repo;
+            }
+            if (!check)
+                return { true, Format(L"Connected, but no repositories have been pushed to in the last %d days.", s.days) };
+
+            try
+            {
+                LoadUrl(FromUtf8(check->at("url").get<std::string>() + "/actions/runs?per_page=1").c_str(), headers);
+            }
+            catch (const HttpError& e)
+            {
+                if (e.limited)
+                    throw;
+                return { false, L"Found the repositories, but not the builds of " + FromUtf8(check->at("name").get<std::string>()) + L". Check that the token can read Actions. " + FromUtf8(e.what()) };
+            }
+            return { true, active == 1 ? std::wstring(L"Connected. Found 1 active repository.") : Format(L"Connected. Found %d active repositories.", active) };
+        }
+
         std::mutex m_mutex;     // Held while calling GetJobs
 
     private:
@@ -288,6 +318,27 @@ namespace
                 return std::any_of(runs.begin(), runs.end(), [](const auto& r) { return GitHub::IsActive(r.second); });
             }
         };
+
+        static std::map<std::tstring, std::tstring> GetHeaders(const Service& s)
+        {
+            std::map<std::tstring, std::tstring> headers;
+            headers[TEXT("Accept")] = TEXT("application/vnd.github+json");
+            headers[TEXT("X-GitHub-Api-Version")] = TEXT("2022-11-28");
+            if (!s.token.empty())
+                headers[TEXT("Authorization")] = TEXT("Bearer ") + s.token;
+            return headers;
+        }
+
+        static std::tstring GetReposUrl(const Service& s)
+        {
+            return s.url + (s.url.find(TEXT('?')) == std::tstring::npos ? TEXT("?") : TEXT("&")) + TEXT("sort=pushed&direction=desc&per_page=100");
+        }
+
+        static bool IsWanted(const json& repo, const Service& s)
+        {
+            return !repo.at("archived").get<bool>() && !repo.at("pushed_at").is_null()
+                && GetAge(ConvertFromISO8601(repo.at("pushed_at").get<std::string>())) <= s.days * 24ULL * 60;
+        }
 
         static bool IsActive(const Job& j) { return j.iIcon == IDI_ICON_RUN || j.iIcon == IDI_ICON_PENDING; }
 
@@ -321,8 +372,7 @@ namespace
 
         void LoadRepos(const Service& s)
         {
-            const std::tstring url = s.url + (s.url.find(TEXT('?')) == std::tstring::npos ? TEXT("?") : TEXT("&")) + TEXT("sort=pushed&direction=desc&per_page=100");
-            const json data = json::parse(LoadUrl(url.c_str(), m_headers, &m_limit));
+            const json data = json::parse(LoadUrl(GetReposUrl(s).c_str(), m_headers, &m_limit));
             if (!data.is_array())
                 throw std::runtime_error("Unexpected response");
 
@@ -334,11 +384,9 @@ namespace
                 {
                     const std::string name = repo.at("name").get<std::string>();
                     ++m_names[name];
-                    if (repo.at("archived").get<bool>() || repo.at("pushed_at").is_null())
+                    if (!IsWanted(repo, s))
                         continue;
                     const std::string pushed = repo.at("pushed_at").get<std::string>();
-                    if (GetAge(ConvertFromISO8601(pushed)) > s.days * 24ULL * 60)
-                        continue;
 
                     const std::string url = repo.at("url").get<std::string>();
                     const std::string branch = repo.at("default_branch").get<std::string>();
@@ -831,4 +879,50 @@ std::vector<Job> GetJobs(const Service& s)
         RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);
     }
     return jobs;
+}
+
+// WinError messages start with the function and code: "function -> 0x00000000 message"
+static std::wstring RemoveContext(const std::wstring& msg)
+{
+    const size_t arrow = msg.find(L" -> 0x");
+    const size_t text = arrow == std::wstring::npos ? arrow : msg.find(L' ', arrow + 4);
+    return text == std::wstring::npos ? msg : msg.substr(text + 1);
+}
+
+TestResult TestService(const Service& s)
+{
+    try
+    {
+        if (s.type == ServiceType::GITHUB)
+            return GitHub::Test(s);
+
+        const std::vector<Job> jobs = GetJobs(s);
+        for (const Job& j : jobs)
+        {
+            if (j.iIcon != IDI_MAIN)
+                continue;
+            if (j.name.find(TEXT("json.exception")) != std::tstring::npos || j.name == TEXT("Unexpected response"))
+                return { false, L"The reply was not a list of builds. Check the URL." };
+            return { false, RemoveContext(j.name) };
+        }
+        if (jobs.empty())
+            return { true, L"Connected, but there are no builds yet." };
+        return { true, jobs.size() == 1 ? std::wstring(L"Connected. Found 1 build.") : Format(L"Connected. Found %d builds.", static_cast<int>(jobs.size())) };
+    }
+    catch (const json::exception&)
+    {
+        return { false, L"The reply was not a list of repositories. Check the URL." };
+    }
+    catch (const HttpError& e)
+    {
+        return { false, e.limited ? L"Too many requests to GitHub. Try again later, or add a token." : FromUtf8(e.what()) };
+    }
+    catch (const WinError& e)
+    {
+        return { false, RemoveContext(e.getMessage()) };
+    }
+    catch (const std::exception& e)
+    {
+        return { false, FromUtf8(e.what()) };
+    }
 }
