@@ -1,4 +1,4 @@
-; RadBuildStatus installer (Inno Setup 6.3 or later).
+; RadBuildStatus installer (Inno Setup 6.6 or later).
 ;
 ; Build the Release configuration first, then:
 ;   ISCC.exe installer\RadBuildStatus.iss /DPlatform=x64
@@ -9,8 +9,8 @@
 ;   SourceDir  - the folder with RadBuildStatus.exe (default: the Release output for the platform)
 ;   OutputDir  - where the setup .exe is written
 
-#if Ver < EncodeVer(6, 3, 0)
-  #error Inno Setup 6.3 or later is needed (for the x64compatible architecture identifier).
+#if Ver < EncodeVer(6, 6, 0)
+  #error Inno Setup 6.6 or later is needed (for dark mode).
 #endif
 #ifndef Platform
   #define Platform "x64"
@@ -87,7 +87,8 @@ OutputBaseFilename={#AppName}-{#Platform}-setup
 SetupIconFile=..\res\RadBuildStatus.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
-WizardStyle=modern
+; Light or dark, as Windows is
+WizardStyle=modern dynamic
 Compression=lzma2/max
 SolidCompression=yes
 

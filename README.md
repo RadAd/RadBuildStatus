@@ -97,7 +97,7 @@ This also builds the tests, which don't use your settings or the internet. GitHu
     Bin\Tests\x64Release\Tests.exe
 
 ### Installer
-The installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later. After building Release:
+The installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or later. After building Release:
 
     ISCC.exe installer\RadBuildStatus.iss /DPlatform=x64
 
