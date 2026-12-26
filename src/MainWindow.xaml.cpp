@@ -31,7 +31,6 @@ using winrt::Windows::Foundation::IInspectable;
 namespace
 {
     constexpr LPCWSTR APP_NAME = L"Rad Build Status";
-    constexpr int RETRY_INTERVAL = 5;   // Minutes until a service that couldn't be connected to is tried again
     constexpr double WIDE_LAYOUT_WIDTH = 480;
 
     HINSTANCE GetInstance()
@@ -192,12 +191,11 @@ namespace winrt::RadBuildStatus::implementation
         ApplyOptions();
 
         m_retryTimer = DispatcherQueue().CreateTimer();
-        m_retryTimer.Interval(std::chrono::minutes(RETRY_INTERVAL));
         m_retryTimer.IsRepeating(false);
         m_retryTimer.Tick([weak = get_weak()](auto&&, auto&&)
         {
             if (const auto self = weak.get())
-                self->RetryFailed();
+                self->RetryDue();
         });
 
         // Collects the changes from services that finish loading at about the same time
@@ -383,7 +381,8 @@ namespace winrt::RadBuildStatus::implementation
         ++m_generation;
         m_refreshing.clear();
         m_refreshed.clear();
-        m_failed.clear();
+        m_retries.clear();
+        ScheduleRetry();
         RefreshProgress().Visibility(Visibility::Collapsed);
 
         UpdateList();
@@ -559,18 +558,37 @@ namespace winrt::RadBuildStatus::implementation
         }
     }
 
-    // The next refresh could be a day away, and it may only be that the network wasn't ready
-    void MainWindow::RetryFailed()
+    void MainWindow::RetryDue()
     {
         if (m_closed)
             return;
-        const std::set<int> failed = std::move(m_failed);
-        m_failed.clear();
         for (const Service& s : m_services)
         {
-            if (failed.find(s.iGroupId) != failed.end())
+            const auto retry = m_retries.find(s.iGroupId);
+            if (retry != m_retries.end() && retry->second.IsDue(GetTickCount64()))
                 StartRefresh(s);
         }
+        ScheduleRetry();
+    }
+
+    // Any that are due are already loading, and will be scheduled again if they fail
+    void MainWindow::ScheduleRetry()
+    {
+        if (!m_retryTimer)
+            return;
+        const ULONGLONG now = GetTickCount64();
+        ULONGLONG next = 0;
+        for (const auto& r : m_retries)
+        {
+            const ULONGLONG due = r.second.GetDue();
+            if (due > now && (next == 0 || due < next))
+                next = due;
+        }
+        m_retryTimer.Stop();
+        if (next == 0)
+            return;
+        m_retryTimer.Interval(std::chrono::milliseconds(next - now + 100));     // The clock may be behind the timer
+        m_retryTimer.Start();
     }
 
     void MainWindow::StartRefresh(const Service& s)
@@ -578,7 +596,6 @@ namespace winrt::RadBuildStatus::implementation
         // One that is stuck must not stop the others
         if (!m_refreshing.insert(s.iGroupId).second)
             return;
-        m_failed.erase(s.iGroupId);
         m_refreshed[s.iGroupId] = GetTickCount64();
         RefreshProgress().Visibility(Visibility::Visible);
         RefreshService(s);
@@ -607,14 +624,11 @@ namespace winrt::RadBuildStatus::implementation
 
             if (m_refreshing.empty())
                 RefreshProgress().Visibility(Visibility::Collapsed);
-            // Only this, as other errors are likely to stay, and asking again could use up what GitHub allows
-            const bool noConnection = std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.noConnection; });
-            if (noConnection && m_interval > RETRY_INTERVAL)
-            {
-                m_failed.insert(group);
-                if (!m_retryTimer.IsRunning())
-                    m_retryTimer.Start();
-            }
+            if (std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.iIcon == IDI_MAIN; }))
+                m_retries[group].Failed(GetTickCount64(), m_interval);
+            else
+                m_retries.erase(group);
+            ScheduleRetry();
             FindChanges(jobs);
             m_jobs.erase(std::remove_if(m_jobs.begin(), m_jobs.end(), [group](const Job& j) { return j.iGroupId == group; }), m_jobs.end());
             m_jobs.insert(m_jobs.end(), jobs.begin(), jobs.end());

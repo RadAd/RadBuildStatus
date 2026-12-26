@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Job.h"
+#include "Retry.h"
 #include "JobItem.h"
 #include "Rad/TrayIconHandler.h"
 
@@ -54,7 +55,8 @@ namespace winrt::RadBuildStatus::implementation
         void ApplyFailuresOnly();
         bool IsShown(const Job& j) const;
         void Refresh(bool scheduled = false);
-        void RetryFailed();
+        void RetryDue();
+        void ScheduleRetry();
         void StartRefresh(const Service& s);
         fire_and_forget RefreshService(Service service);
         void FindChanges(const std::vector<Job>& jobs);
@@ -72,7 +74,7 @@ namespace winrt::RadBuildStatus::implementation
         bool m_shown = false;
         bool m_closed = false;
         std::set<int> m_refreshing; // Groups still loading
-        std::set<int> m_failed;     // Groups to try again when m_retryTimer ends
+        std::map<int, Retry> m_retries; // Groups that have failed
         std::map<int, ULONGLONG> m_refreshed;   // When each group last started loading
         int m_generation = 0;       // Changes when the services are reloaded
         bool m_aboutPending = false;

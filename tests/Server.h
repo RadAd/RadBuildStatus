@@ -18,6 +18,7 @@ struct Response
     std::string body;
     int status = 200;
     std::string headers;    // Each ending with \r\n
+    size_t cut = 0;         // Close the connection with this much of the body missing
 };
 
 // Answers HTTP requests on this computer

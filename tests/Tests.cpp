@@ -7,6 +7,7 @@
 
 #include "../src/Job.h"
 #include "../src/Options.h"
+#include "../src/Retry.h"
 #include "../src/Services.h"
 #include "../resource.h"
 
@@ -224,42 +225,77 @@ namespace
         CHECK_TRUE(server.Count("/stale/actions/workflows") == 0);
     }
 
-    // Only these are tried again early
     void TestNoConnection()
     {
-        const auto isNoConnection = [](const std::vector<Job>& jobs) { return std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.noConnection; }); };
-
+        const std::string app = R"([{"ref":"main","web_url":"u","status":"success","updated_at":""}])";
         std::string url;
         Service github = {};
         {
-            Server server([&url](const Request& r) -> Response
+            Server server([&](const Request& r) -> Response
             {
+                Response response = { app };
+                response.cut = r.path == "/cut" ? 10 : r.path == "/none" ? app.size() : 0;
                 if (r.path == "/repos")
-                    return { "[" + Repo(url, "/app", "app", 0) + "]" };
-                if (r.path == "/app/actions/workflows")
-                    return { R"({"workflows":[{"id":1,"name":"CI","state":"active"}]})" };
-                if (r.path == "/app/actions/runs")
-                    return { Runs(1, Run(100, 1, "success")) };
-                if (r.path == "/limited")
-                    return { "", 403, "X-RateLimit-Remaining: 0\r\n" };
-                if (r.path == "/html")
-                    return { "<html>Sign in</html>" };
-                return { "", 401 };
+                    response.body = "[" + Repo(url, "/app", "app", 0) + "]";
+                else if (r.path == "/app/actions/workflows")
+                    response.body = R"({"workflows":[{"id":1,"name":"CI","state":"active"}]})";
+                else if (r.path == "/app/actions/runs")
+                    response.body = Runs(1, Run(100, 1, "success"));
+                return response;
             });
             url = server.Url();
 
-            CHECK_TRUE(!isNoConnection(GetJobs(MakeService(ServiceType::GITLAB, url + "/denied"))));
-            CHECK_TRUE(!isNoConnection(GetJobs(MakeService(ServiceType::GITLAB, url + "/html"))));
-            CHECK_TRUE(!isNoConnection(GetJobs(MakeService(ServiceType::GITHUB, url + "/limited"))));
+            CHECK_TRUE(Icon(GetJobs(MakeService(ServiceType::GITLAB, url + "/all")), L"main") == IDI_ICON_OK);
+            // The connection was lost part way through the reply
+            for (const char* path : { "/cut", "/none" })
+            {
+                const auto jobs = GetJobs(MakeService(ServiceType::GITLAB, url + path));
+                CHECK_TRUE(IsError(jobs) && jobs[0].name.find(L"connection") != std::wstring::npos);
+            }
             github = MakeService(ServiceType::GITHUB, url + "/repos");
-            const auto jobs = GetJobs(github);
-            CHECK_TRUE(Icon(jobs, L"app: CI") == IDI_ICON_OK && !isNoConnection(jobs));
+            CHECK_TRUE(Icon(GetJobs(github), L"app: CI") == IDI_ICON_OK);
         }
 
-        // The server has gone. GitHub still shows what it knew.
-        CHECK_TRUE(isNoConnection(GetJobs(MakeService(ServiceType::GITLAB, url + "/denied"))));
-        const auto jobs = GetJobs(github);
-        CHECK_TRUE(Icon(jobs, L"app: CI") == IDI_ICON_OK && isNoConnection(jobs));
+        // The server has gone. The message is only the text, and GitHub still shows what it knew.
+        const auto jobs = GetJobs(MakeService(ServiceType::GITLAB, url + "/all"));
+        CHECK_TRUE(IsError(jobs) && jobs[0].name.find(L"connection") != std::wstring::npos && jobs[0].name.find(L"->") == std::wstring::npos);
+        const auto known = GetJobs(github);
+        CHECK_TRUE(Icon(known, L"app: CI") == IDI_ICON_OK && known.size() == 2 && known[1].iIcon == IDI_MAIN);
+        CHECK_TRUE(known.size() == 2 && known[1].name.find(L"->") == std::wstring::npos);
+    }
+
+    void TestRetry()
+    {
+        const uint64_t start = 1000;
+        const auto minutes = [](uint64_t ms) { return static_cast<int>(ms / Retry::MINUTE); };
+
+        // Once a day: 5, 10, 20... until it would be later than the refresh
+        Retry daily;
+        uint64_t now = start;
+        int count = 0;
+        int last = 0;
+        for (daily.Failed(now, 1440); daily.GetDue() != 0; daily.Failed(now, 1440))
+        {
+            const int wait = minutes(daily.GetDue() - now);
+            CHECK_TRUE(wait == (count == 0 ? 5 : last * 2));
+            CHECK_TRUE(!daily.IsDue(daily.GetDue() - 1) && daily.IsDue(daily.GetDue()));
+            last = wait;
+            now = daily.GetDue();
+            ++count;
+        }
+        CHECK_TRUE(count == 9 && last == 1280);
+        daily.Failed(now + 1440 * Retry::MINUTE, 1440);
+        CHECK_TRUE(daily.GetDue() == 0);    // Doesn't start again until it works
+
+        // Refreshed for another reason before it is due
+        Retry early;
+        early.Failed(start, 60);
+        early.Failed(start + Retry::MINUTE, 60);
+        CHECK_TRUE(early.GetDue() == start + 6 * Retry::MINUTE);
+
+        Retry frequent;
+        frequent.Failed(start, 5);
+        CHECK_TRUE(frequent.GetDue() == 0);
     }
 
     void TestGitHubLimit()
@@ -493,6 +529,7 @@ int main()
         { "Appveyor", TestAppveyor },
         { "Wrong URL", TestWrongUrl },
         { "No connection", TestNoConnection },
+        { "Retry", TestRetry },
         { "GitHub", TestGitHub },
         { "GitHub request limit", TestGitHubLimit },
         { "GitHub test button", TestGitHubTest },

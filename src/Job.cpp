@@ -102,8 +102,18 @@ namespace
             {
                 DWORD dwBytesRead = 0;
                 char buf[1024];
-                while (InternetReadFile(hURL.get(), buf, (DWORD) sizeof(buf), &dwBytesRead), dwBytesRead > 0)
+                for (;;)
+                {
+                    if (!InternetReadFile(hURL.get(), buf, (DWORD) sizeof(buf), &dwBytesRead))
+                        throw WinError({ GetLastError(), TEXT("Wininet.dll"), __FUNCTIONW__ });
+                    if (dwBytesRead == 0)
+                        break;
                     ret.append(buf, dwBytesRead);
+                }
+
+                const std::tstring length = GetHeader(hURL.get(), TEXT("Content-Length"));
+                if (!length.empty() && ret.size() < _tcstoull(length.c_str(), nullptr, 10))
+                    throw WinError({ ERROR_INTERNET_CONNECTION_ABORTED, TEXT("Wininet.dll"), __FUNCTIONW__ });
             }
         }
         else
@@ -126,23 +136,13 @@ namespace
         return ret;
     }
 
-    // Others, such as a bad certificate or URL, won't fix themselves
-    bool IsNoConnection(const WinError& e)
+    // Messages start with the function and code: "function -> 0x00000000 message"
+    std::wstring GetMessageText(const WinError& e)
     {
-        switch (e.dwError)
-        {
-        case ERROR_INTERNET_TIMEOUT:
-        case ERROR_INTERNET_NAME_NOT_RESOLVED:
-        case ERROR_INTERNET_CANNOT_CONNECT:
-        case ERROR_INTERNET_CONNECTION_ABORTED:
-        case ERROR_INTERNET_CONNECTION_RESET:
-        case ERROR_INTERNET_DISCONNECTED:
-        case ERROR_INTERNET_SERVER_UNREACHABLE:
-        case ERROR_INTERNET_PROXY_SERVER_UNREACHABLE:
-            return true;
-        default:
-            return false;
-        }
+        const std::wstring msg = e.getMessage();
+        const size_t arrow = msg.find(L" -> 0x");
+        const size_t text = arrow == std::wstring::npos ? arrow : msg.find(L' ', arrow + 4);
+        return text == std::wstring::npos ? msg : msg.substr(text + 1);
     }
 
     SYSTEMTIME ConvertFromISO8601(const std::string& strTimestamp)
@@ -232,7 +232,6 @@ namespace
             m_refreshInterval = s.token.empty() ? (std::max)(MIN_MINUTES_NO_TOKEN, s_refreshInterval.load()) : s_refreshInterval.load();
 
             std::wstring error; // For the whole account
-            m_noConnection = false;
             try
             {
                 LoadRepos(s);
@@ -247,8 +246,7 @@ namespace
             {
                 if (m_repos.empty())
                     throw;
-                error = e.getMessage();
-                m_noConnection = IsNoConnection(e);
+                error = GetMessageText(e);
             }
             catch (const std::exception& e)
             {
@@ -280,10 +278,7 @@ namespace
             if (unchecked > 0)
                 error += Format(L"%s%d %s not up to date", error.empty() ? L"" : L". ", unchecked, unchecked == 1 ? L"repository is" : L"repositories are");
             if (!error.empty())
-            {
                 jobs.push_back(MakeError(s, error));
-                jobs.back().noConnection = m_noConnection;
-            }
             return jobs;
         }
 
@@ -480,8 +475,7 @@ namespace
             }
             catch (const WinError& e)   // No connection
             {
-                m_noConnection = IsNoConnection(e);
-                return e.getMessage();
+                return GetMessageText(e);
             }
             return {};
         }
@@ -639,7 +633,6 @@ namespace
         std::map<std::tstring, std::tstring> m_headers;
         ULONGLONG m_interval = 60;  // Minutes between checks of a repository that doesn't seem to have changed
         int m_refreshInterval = 5;  // Minutes between calls to GetJobs
-        bool m_noConnection = false;
         RequestLimit m_limit;
         std::map<std::string, Repo> m_repos;    // By API url
         std::map<std::string, int> m_names;     // Number of repositories with each name
@@ -901,8 +894,7 @@ std::vector<Job> GetJobs(const Service& s)
     {
         Job j = {};
         j.iGroupId = s.iGroupId;
-        j.name = e.getMessage();
-        j.noConnection = IsNoConnection(e);
+        j.name = GetMessageText(e);
         j.status = TEXT("Error");
         j.iIcon = IDI_MAIN;
         jobs.push_back(j);
@@ -924,14 +916,6 @@ std::vector<Job> GetJobs(const Service& s)
 void SetRefreshInterval(int minutes)
 {
     s_refreshInterval = minutes;
-}
-
-// WinError messages start with the function and code: "function -> 0x00000000 message"
-static std::wstring RemoveContext(const std::wstring& msg)
-{
-    const size_t arrow = msg.find(L" -> 0x");
-    const size_t text = arrow == std::wstring::npos ? arrow : msg.find(L' ', arrow + 4);
-    return text == std::wstring::npos ? msg : msg.substr(text + 1);
 }
 
 // GetJobs leaves out what is missing, so a list of something else gives jobs without these
@@ -962,7 +946,7 @@ TestResult TestService(const Service& s)
                 continue;
             if (j.name.find(TEXT("json.exception")) != std::tstring::npos || j.name == FromUtf8(UNEXPECTED))
                 return notBuilds;
-            return { false, RemoveContext(j.name) };
+            return { false, j.name };
         }
         if (jobs.empty())
             return { true, L"Connected, but there are no builds yet." };
@@ -980,7 +964,7 @@ TestResult TestService(const Service& s)
     }
     catch (const WinError& e)
     {
-        return { false, RemoveContext(e.getMessage()) };
+        return { false, GetMessageText(e) };
     }
     catch (const std::exception& e)
     {

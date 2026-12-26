@@ -81,8 +81,9 @@ void Server::Run()
                 request = r;
             }
             const Response response = m_handler(request);
-            const std::string reply = "HTTP/1.1 " + std::to_string(response.status) + (response.status == 200 ? " OK" : " Error")
+            std::string reply = "HTTP/1.1 " + std::to_string(response.status) + (response.status == 200 ? " OK" : " Error")
                 + "\r\nConnection: close\r\nContent-Length: " + std::to_string(response.body.size()) + "\r\n" + response.headers + "\r\n" + response.body;
+            reply.resize(reply.size() - response.cut);
             for (size_t sent = 0; sent < reply.size(); )
             {
                 const int n = send(client, reply.data() + sent, static_cast<int>(reply.size() - sent), 0);

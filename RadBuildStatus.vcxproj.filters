@@ -48,6 +48,7 @@
     <ClInclude Include="src\MainWindow.xaml.h" />
     <ClInclude Include="src\SettingsWindow.xaml.h" />
     <ClInclude Include="src\Options.h" />
+    <ClInclude Include="src\Retry.h" />
     <ClInclude Include="src\Services.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="src\pch.h" />
