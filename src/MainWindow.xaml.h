@@ -54,6 +54,8 @@ namespace winrt::RadBuildStatus::implementation
         void ApplyFailuresOnly();
         bool IsShown(const Job& j) const;
         void Refresh(bool scheduled = false);
+        void RetryFailed();
+        void StartRefresh(const Service& s);
         fire_and_forget RefreshService(Service service);
         void FindChanges(const std::vector<Job>& jobs);
         void NotifyChanges();
@@ -70,6 +72,7 @@ namespace winrt::RadBuildStatus::implementation
         bool m_shown = false;
         bool m_closed = false;
         std::set<int> m_refreshing; // Groups still loading
+        std::set<int> m_failed;     // Groups to try again when m_retryTimer ends
         std::map<int, ULONGLONG> m_refreshed;   // When each group last started loading
         int m_generation = 0;       // Changes when the services are reloaded
         bool m_aboutPending = false;
@@ -104,6 +107,7 @@ namespace winrt::RadBuildStatus::implementation
         Microsoft::UI::Xaml::Window m_settings{ nullptr };
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_timer{ nullptr };
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_notifyTimer{ nullptr };
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_retryTimer{ nullptr };
     };
 }
 

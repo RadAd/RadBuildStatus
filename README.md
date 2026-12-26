@@ -50,7 +50,7 @@ Keep all of the files together, as `RadBuildStatus.exe` needs the others beside 
 ## Using
 RadBuildStatus starts in the notification area. Double click the icon to show the list of builds, or right click it for the menu. Closing the list leaves it running, so use **Exit** in the menu to quit.
 
-Builds are checked every 5 minutes, which can be changed in Settings. Press F5 in the list to check now.
+Builds are checked every 5 minutes, which can be changed in Settings. With a longer time than that, a service that couldn't be read is tried again after 5 minutes. Press F5 in the list to check now.
 
 To start it when you sign in, tick **Start with Windows** in Settings.
 

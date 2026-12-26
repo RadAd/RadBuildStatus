@@ -22,6 +22,7 @@ using json = nlohmann::json;
 namespace
 {
 
+    constexpr const char* UNEXPECTED = "Unexpected response";
     constexpr const char* BAD_TOKEN = "The token can't be read on this computer. Enter it again in Settings.";
     // Without a token there are only enough requests to list the repositories this often
     constexpr int MIN_MINUTES_NO_TOKEN = 5;
@@ -382,7 +383,7 @@ namespace
         {
             const json data = json::parse(LoadUrl(GetReposUrl(s).c_str(), m_headers, &m_limit));
             if (!data.is_array())
-                throw std::runtime_error("Unexpected response");
+                throw std::runtime_error(UNEXPECTED);
 
             std::map<std::string, Repo> repos;
             m_names.clear();
@@ -647,7 +648,7 @@ std::vector<Job> GetJobs(const Service& s)
         {
             const std::string str = LoadUrl((s.url + TEXT("?tree=jobs[name,buildable,url,lastBuild[number,duration,timestamp,result,changeSet[items[msg,author[fullName]]]]]")).c_str());
             if (str.empty())
-                break;
+                throw std::runtime_error(UNEXPECTED);
 
             const json data = json::parse(str);
 
@@ -720,12 +721,12 @@ std::vector<Job> GetJobs(const Service& s)
                 headers[TEXT("PRIVATE-TOKEN")] = s.token;
             const std::string str = LoadUrl(s.url.c_str(), headers);
             if (str.empty())
-                break;
+                throw std::runtime_error(UNEXPECTED);
 
             const json data = json::parse(str);
 
             if (!data.is_array())
-                throw std::runtime_error("Unexpected response");
+                throw std::runtime_error(UNEXPECTED);
 
             for (const auto& job : data)
             {
@@ -789,12 +790,12 @@ std::vector<Job> GetJobs(const Service& s)
             headers[TEXT("Content-Type")] = TEXT("application/json");
             const std::string str = LoadUrl(s.url.c_str(), headers);
             if (str.empty())
-                break;
+                throw std::runtime_error(UNEXPECTED);
 
             const json data = json::parse(str);
 
             if (!data.is_array())
-                throw std::runtime_error("Unexpected response");
+                throw std::runtime_error(UNEXPECTED);
 
             for (const auto& job : data)
             {
@@ -906,8 +907,20 @@ static std::wstring RemoveContext(const std::wstring& msg)
     return text == std::wstring::npos ? msg : msg.substr(text + 1);
 }
 
+// GetJobs leaves out what is missing, so a list of something else gives jobs without these
+static bool IsBuild(const Service& s, const Job& j)
+{
+    switch (s.type)
+    {
+    case ServiceType::GITLAB:   return !j.name.empty() && !j.status.empty();
+    case ServiceType::APPVEYOR: return !j.name.empty() && !j.url.empty();
+    default:                    return !j.name.empty();
+    }
+}
+
 TestResult TestService(const Service& s)
 {
+    const TestResult notBuilds = { false, L"The reply was not a list of builds. Check the URL." };
     try
     {
         if (s.badToken)
@@ -920,12 +933,14 @@ TestResult TestService(const Service& s)
         {
             if (j.iIcon != IDI_MAIN)
                 continue;
-            if (j.name.find(TEXT("json.exception")) != std::tstring::npos || j.name == TEXT("Unexpected response"))
-                return { false, L"The reply was not a list of builds. Check the URL." };
+            if (j.name.find(TEXT("json.exception")) != std::tstring::npos || j.name == FromUtf8(UNEXPECTED))
+                return notBuilds;
             return { false, RemoveContext(j.name) };
         }
         if (jobs.empty())
             return { true, L"Connected, but there are no builds yet." };
+        if (std::none_of(jobs.begin(), jobs.end(), [&s](const Job& j) { return IsBuild(s, j); }))
+            return notBuilds;
         return { true, jobs.size() == 1 ? std::wstring(L"Connected. Found 1 build.") : Format(L"Connected. Found %d builds.", static_cast<int>(jobs.size())) };
     }
     catch (const json::exception&)

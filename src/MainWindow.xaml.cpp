@@ -31,6 +31,7 @@ using winrt::Windows::Foundation::IInspectable;
 namespace
 {
     constexpr LPCWSTR APP_NAME = L"Rad Build Status";
+    constexpr int RETRY_INTERVAL = 5;   // Minutes until a service that couldn't be read is tried again
     constexpr double WIDE_LAYOUT_WIDTH = 480;
 
     HINSTANCE GetInstance()
@@ -190,6 +191,15 @@ namespace winrt::RadBuildStatus::implementation
         });
         ApplyOptions();
 
+        m_retryTimer = DispatcherQueue().CreateTimer();
+        m_retryTimer.Interval(std::chrono::minutes(RETRY_INTERVAL));
+        m_retryTimer.IsRepeating(false);
+        m_retryTimer.Tick([weak = get_weak()](auto&&, auto&&)
+        {
+            if (const auto self = weak.get())
+                self->RetryFailed();
+        });
+
         // Collects the changes from services that finish loading at about the same time
         m_notifyTimer = DispatcherQueue().CreateTimer();
         m_notifyTimer.Interval(std::chrono::seconds(3));
@@ -256,6 +266,7 @@ namespace winrt::RadBuildStatus::implementation
             self->m_closed = true;
             self->m_timer.Stop();
             self->m_notifyTimer.Stop();
+            self->m_retryTimer.Stop();
             self->SavePosition();
             break;
 
@@ -372,6 +383,7 @@ namespace winrt::RadBuildStatus::implementation
         ++m_generation;
         m_refreshing.clear();
         m_refreshed.clear();
+        m_failed.clear();
         RefreshProgress().Visibility(Visibility::Collapsed);
 
         UpdateList();
@@ -539,20 +551,37 @@ namespace winrt::RadBuildStatus::implementation
         {
             // Without a token GitHub doesn't allow enough requests to check more often than this. Allow for the timer being a little early.
             constexpr ULONGLONG MIN_GITHUB_MS = 5 * 60 * 1000 - 10 * 1000;
-            const ULONGLONG now = GetTickCount64();
             const auto last = m_refreshed.find(s.iGroupId);
-            if (scheduled && s.type == ServiceType::GITHUB && s.token.empty() && last != m_refreshed.end() && now - last->second < MIN_GITHUB_MS)
+            if (scheduled && s.type == ServiceType::GITHUB && s.token.empty() && last != m_refreshed.end() && GetTickCount64() - last->second < MIN_GITHUB_MS)
                 continue;
 
-            // One that is stuck must not stop the others
-            if (m_refreshing.insert(s.iGroupId).second)
-            {
-                m_refreshed[s.iGroupId] = now;
-                RefreshService(s);
-            }
+            StartRefresh(s);
         }
-        if (!m_refreshing.empty())
-            RefreshProgress().Visibility(Visibility::Visible);
+    }
+
+    // The next refresh could be a day away, and it may only be that the network wasn't ready
+    void MainWindow::RetryFailed()
+    {
+        if (m_closed)
+            return;
+        const std::set<int> failed = std::move(m_failed);
+        m_failed.clear();
+        for (const Service& s : m_services)
+        {
+            if (failed.find(s.iGroupId) != failed.end())
+                StartRefresh(s);
+        }
+    }
+
+    void MainWindow::StartRefresh(const Service& s)
+    {
+        // One that is stuck must not stop the others
+        if (!m_refreshing.insert(s.iGroupId).second)
+            return;
+        m_failed.erase(s.iGroupId);
+        m_refreshed[s.iGroupId] = GetTickCount64();
+        RefreshProgress().Visibility(Visibility::Visible);
+        RefreshService(s);
     }
 
     // Each service is loaded separately so that a slow one doesn't hold up the others
@@ -578,6 +607,13 @@ namespace winrt::RadBuildStatus::implementation
 
             if (m_refreshing.empty())
                 RefreshProgress().Visibility(Visibility::Collapsed);
+            const bool failed = std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.iIcon == IDI_MAIN; });
+            if (failed && m_interval > RETRY_INTERVAL)
+            {
+                m_failed.insert(group);
+                if (!m_retryTimer.IsRunning())
+                    m_retryTimer.Start();
+            }
             FindChanges(jobs);
             m_jobs.erase(std::remove_if(m_jobs.begin(), m_jobs.end(), [group](const Job& j) { return j.iGroupId == group; }), m_jobs.end());
             m_jobs.insert(m_jobs.end(), jobs.begin(), jobs.end());
@@ -996,9 +1032,16 @@ namespace winrt::RadBuildStatus::implementation
     void MainWindow::Failures_Click(IInspectable const&, RoutedEventArgs const&)
     {
         m_failuresOnly = FailuresItem().IsChecked();
-        SaveFailuresOnly(m_failuresOnly);
         ApplyFailuresOnly();
         m_listChanged = true;   // Continued in ItemMenu_Closed
+        try
+        {
+            SaveFailuresOnly(m_failuresOnly);
+        }
+        catch (const std::exception& e)
+        {
+            RadLogA(LogLevel::LOG_DEBUG, e.what(), SRC_LOC_A);  // Only until it is restarted
+        }
     }
 
     void MainWindow::Settings_Click(IInspectable const&, RoutedEventArgs const&)

@@ -133,6 +133,39 @@ namespace
         CHECK_TRUE(server.Headers("/p").find("Authorization: Bearer SECRET") != std::string::npos);
     }
 
+    // Replies that can be read, but aren't builds
+    void TestWrongUrl()
+    {
+        Server server([](const Request& r) -> Response
+        {
+            if (r.path == "/projects")
+                return { R"([{"id":1,"name":"app","web_url":"u"},{"id":2,"name":"lib","web_url":"u"}])" };
+            if (r.path == "/schedules")
+                return { R"([{"id":1,"ref":"main","active":true}])" };
+            if (r.path == "/numbers")
+                return { "[1,2]" };
+            if (r.path == "/jobs")
+                return { R"({"jobs":[{"id":1}]})" };
+            if (r.path == "/none")
+                return { "[]" };
+            if (r.path == "/mixed")
+                return { R"([{"id":1},{"ref":"main","status":"success"}])" };
+            return {};
+        });
+        const auto test = [&server](ServiceType type, const char* path) { return TestService(MakeService(type, server.Url() + path)); };
+        const auto isWrong = [](const TestResult& r) { return !r.ok && r.message.find(L"not a list of builds") != std::wstring::npos; };
+
+        CHECK_TRUE(isWrong(test(ServiceType::GITLAB, "/projects")));
+        CHECK_TRUE(isWrong(test(ServiceType::GITLAB, "/schedules")));
+        CHECK_TRUE(isWrong(test(ServiceType::GITLAB, "/numbers")));
+        CHECK_TRUE(isWrong(test(ServiceType::APPVEYOR, "/projects")));
+        CHECK_TRUE(isWrong(test(ServiceType::JENKINS, "/jobs")));
+        for (const ServiceType type : { ServiceType::JENKINS, ServiceType::GITLAB, ServiceType::APPVEYOR })
+            CHECK_TRUE(isWrong(test(type, "/empty")));
+        CHECK_TRUE(test(ServiceType::GITLAB, "/none").ok);
+        CHECK_TRUE(test(ServiceType::GITLAB, "/mixed").ok);
+    }
+
     std::string Run(int id, int workflow, const char* conclusion, const char* repo = "me/app")
     {
         return "{\"id\":" + std::to_string(id) + ",\"workflow_id\":" + std::to_string(workflow) + ",\"status\":\"completed\",\"conclusion\":\"" + conclusion
@@ -420,6 +453,7 @@ int main()
         { "Jenkins", TestJenkins },
         { "GitLab", TestGitlab },
         { "Appveyor", TestAppveyor },
+        { "Wrong URL", TestWrongUrl },
         { "GitHub", TestGitHub },
         { "GitHub request limit", TestGitHubLimit },
         { "GitHub test button", TestGitHubTest },
