@@ -1,5 +1,6 @@
 #pragma once
 #include <Windows.h>
+#include <climits>
 #include <string>
 #include <vector>
 #include "Utils.h"
@@ -31,12 +32,17 @@ struct Service
     std::tstring url;
     std::tstring authorization;
     std::tstring token;
+    bool badToken = false;  // There is one, but it was encrypted by another user or computer
+    int order = INT_MAX;    // Position in the list. Those without one are last, by key
     int days;   // GitHub only: skip repositories with nothing pushed for this long
 
     int iGroupId;
 };
 
 std::vector<Job> GetJobs(const Service& s);
+
+// How often GetJobs will be called, used to share out the requests that GitHub allows
+void SetRefreshInterval(int minutes);
 
 struct TestResult
 {

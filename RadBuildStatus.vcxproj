@@ -121,6 +121,9 @@
       <DependentUpon>SettingsWindow.xaml</DependentUpon>
     </ClCompile>
     <ClCompile Include="src\JobItem.cpp" />
+    <ClCompile Include="src\Options.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="src\Services.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -151,6 +154,7 @@
     <ClInclude Include="src\SettingsWindow.xaml.h">
       <DependentUpon>SettingsWindow.xaml</DependentUpon>
     </ClInclude>
+    <ClInclude Include="src\Options.h" />
     <ClInclude Include="src\Services.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="src\pch.h" />

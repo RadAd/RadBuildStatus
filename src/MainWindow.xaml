@@ -46,6 +46,7 @@
                 <MenuFlyoutItem x:Name="GotoItem" Text="Go to..." Click="Goto_Click" />
                 <ToggleMenuFlyoutItem x:Name="IgnoreItem" Text="Ignore" Click="Ignore_Click" />
                 <MenuFlyoutSeparator />
+                <ToggleMenuFlyoutItem x:Name="FailuresItem" Text="Failures only" Click="Failures_Click" />
                 <MenuFlyoutItem Text="Refresh" Click="Refresh_Click" KeyboardAcceleratorTextOverride="F5" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Settings..." Click="Settings_Click" />

@@ -26,6 +26,7 @@ namespace winrt::RadBuildStatus::implementation
         void ItemMenu_Closed(Windows::Foundation::IInspectable const& sender, Windows::Foundation::IInspectable const& e);
         void Goto_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Ignore_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void Failures_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Settings_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Refresh_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void Refresh_Invoked(Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
@@ -49,7 +50,10 @@ namespace winrt::RadBuildStatus::implementation
         void ShowMain();
         fire_and_forget ShowAbout();
         void ShowSettings();
-        void Refresh();
+        void ApplyOptions();
+        void ApplyFailuresOnly();
+        bool IsShown(const Job& j) const;
+        void Refresh(bool scheduled = false);
         fire_and_forget RefreshService(Service service);
         void FindChanges(const std::vector<Job>& jobs);
         void NotifyChanges();
@@ -66,10 +70,13 @@ namespace winrt::RadBuildStatus::implementation
         bool m_shown = false;
         bool m_closed = false;
         std::set<int> m_refreshing; // Groups still loading
+        std::map<int, ULONGLONG> m_refreshed;   // When each group last started loading
         int m_generation = 0;       // Changes when the services are reloaded
         bool m_aboutPending = false;
         bool m_aboutOpen = false;
-        bool m_ignoreChanged = false;
+        bool m_listChanged = false; // By a menu that is still open
+        bool m_failuresOnly = false;
+        int m_interval = 5;         // Minutes between refreshes
 
         std::vector<Service> m_services;
         std::vector<Job> m_jobs;

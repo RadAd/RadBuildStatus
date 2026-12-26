@@ -56,8 +56,10 @@ namespace
         Check(status, "Write token");
     }
 
-    std::wstring GetSecret(HKEY hKey, LPCWSTR name)
+    // bad is set if there is one that can't be decrypted
+    std::wstring GetSecret(HKEY hKey, LPCWSTR name, bool& bad)
     {
+        bad = false;
         // Older versions didn't encrypt it, and it may have been added by hand
         const std::wstring plain = RegGetString(hKey, name, L"");
         if (!plain.empty())
@@ -86,7 +88,7 @@ namespace
         DATA_BLOB out = {};
         if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
         {
-            // From another user or computer
+            bad = true; // From another user or computer
             RadLog(LogLevel::LOG_DEBUG, L"Unable to decrypt token", SRC_LOC);
             return {};
         }
@@ -99,7 +101,14 @@ namespace
     bool IsSame(const Service& a, const Service& b)
     {
         return a.name == b.name && a.type == b.type && a.url == b.url
-            && a.authorization == b.authorization && a.token == b.token && a.days == b.days;
+            && a.authorization == b.authorization && a.token == b.token && a.badToken == b.badToken
+            && a.days == b.days && a.order == b.order;
+    }
+
+    bool IsBefore(const Service& a, const Service& b)
+    {
+        // So that 10 is after 2
+        return a.order != b.order ? a.order < b.order : StrCmpLogicalW(a.key.c_str(), b.key.c_str()) < 0;
     }
 
     std::vector<Service>::iterator Find(std::vector<Service>& services, const std::wstring& key)
@@ -116,9 +125,10 @@ namespace
         const bool all = disposition == REG_CREATED_NEW_KEY || old.type != s.type;
 
         // Credentials first, so that they are never left with another type of service
-        if (all || old.authorization != s.authorization)
+        const bool secrets = all || (old.badToken && !s.badToken);
+        if (secrets || old.authorization != s.authorization)
             SetSecret(hKey.get(), L"authorization", s.authorization);
-        if (all || old.token != s.token)
+        if (secrets || old.token != s.token)
             SetSecret(hKey.get(), L"token", s.token);
         if (all || old.name != s.name)
             SetString(hKey.get(), L"name", s.name);
@@ -128,6 +138,11 @@ namespace
         {
             const DWORD days = s.days;
             Check(RegSetValueEx(hKey.get(), L"days", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&days), sizeof(days)), "Write setting");
+        }
+        if (s.order != INT_MAX && (all || old.order != s.order))
+        {
+            const DWORD order = s.order;
+            Check(RegSetValueEx(hKey.get(), L"order", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&order), sizeof(order)), "Write setting");
         }
         for (const auto& t : TYPES)
         {
@@ -170,14 +185,17 @@ std::vector<Service> LoadServices()
                 s.type = t.type;
         }
         s.url = RegGetString(hKeyService.get(), L"url", L"");
-        s.authorization = GetSecret(hKeyService.get(), L"authorization");
-        s.token = GetSecret(hKeyService.get(), L"token");
+        bool badAuthorization = false;
+        bool badToken = false;
+        s.authorization = GetSecret(hKeyService.get(), L"authorization", badAuthorization);
+        s.token = GetSecret(hKeyService.get(), L"token", badToken);
+        s.badToken = s.type == ServiceType::APPVEYOR ? badAuthorization : s.type != ServiceType::JENKINS && badToken;
+        s.order = RegGetDWORD(hKeyService.get(), L"order", INT_MAX);
         s.days = RegGetDWORD(hKeyService.get(), L"days", DEFAULT_DAYS);
         services.push_back(s);
     }
 
-    // So that 10 is after 2
-    std::sort(services.begin(), services.end(), [](const Service& a, const Service& b) { return StrCmpLogicalW(a.key.c_str(), b.key.c_str()) < 0; });
+    std::sort(services.begin(), services.end(), IsBefore);
     return services;
 }
 
@@ -216,12 +234,13 @@ void SaveServices(std::vector<Service>& original, std::vector<Service>& services
     auto hKeyServices = MakeUniqueHandle<HKEY>(NULL, RegCloseKey);
     Check(RegCreateKey(HKEY_CURRENT_USER, (std::wstring(REG_KEY) + L"\\Services").c_str(), OutPtr(hKeyServices)), "Open settings");
 
-    // Keys start with a number, which sets the order
+    // Keys start with a number, which sets the order unless they have been moved
     int number = 0;
     for (const Service& s : LoadServices())
         number = (std::max)(number, _wtoi(s.key.c_str()));
+    for (const Service& s : services)    // One may not have been written the last time
+        number = (std::max)(number, _wtoi(s.key.c_str()));
 
-    // Write before removing, so that a failure doesn't lose anything
     for (Service& s : services)
     {
         if (s.key.empty())
@@ -230,7 +249,17 @@ void SaveServices(std::vector<Service>& original, std::vector<Service>& services
             std::replace(key.begin(), key.end(), L'\\', L'_');
             s.key = key;
         }
+    }
 
+    if (!std::is_sorted(services.begin(), services.end(), IsBefore))
+    {
+        for (size_t i = 0; i < services.size(); ++i)
+            services[i].order = static_cast<int>(i);
+    }
+
+    // Write before removing, so that a failure doesn't lose anything
+    for (Service& s : services)
+    {
         auto old = Find(original, s.key);
         if (old == original.end())
         {

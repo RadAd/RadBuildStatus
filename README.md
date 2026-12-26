@@ -19,7 +19,7 @@ Shows the status of your CI builds in the Windows notification area.
 + Watches Jenkins, GitLab, Appveyor and GitHub Actions together
 + The notification icon shows the most important status, and pointing at it shows a summary
 + Notifies you when a build fails or is fixed
-+ Can ignore the builds you don't care about
++ Can ignore the builds you don't care about, or show only the failures
 + Encrypts your access tokens
 
 ## Requirements
@@ -48,12 +48,14 @@ Keep all of the files together, as `RadBuildStatus.exe` needs the others beside 
 ## Using
 RadBuildStatus starts in the notification area. Double click the icon to show the list of builds, or right click it for the menu. Closing the list leaves it running, so use **Exit** in the menu to quit.
 
-Builds are checked every 5 minutes. Press F5 in the list to check now.
+Builds are checked every 5 minutes, which can be changed in Settings. Press F5 in the list to check now.
 
-Double click a build to open it in your browser. To stop a build affecting the icon and showing notifications, right click it and choose **Ignore**.
+To start it when you sign in, tick **Start with Windows** in Settings.
+
+Double click a build to open it in your browser. To stop a build affecting the icon and showing notifications, right click it and choose **Ignore**. To hide everything except the failures, right click the list and choose **Failures only**.
 
 ## Adding services
-Choose **Settings...** in the menu of the icon or the list, then **Add**. **Test** checks the URL and token before you save.
+Choose **Settings...** in the menu of the icon or the list, then **Add**. **Test** checks the URL and token before you save. The arrows change the order of the services in the list.
 
 | Type | URL | Token |
 |---|---|---|
@@ -62,7 +64,7 @@ Choose **Settings...** in the menu of the icon or the list, then **Add**. **Test
 | Appveyor | `https://ci.appveyor.com/api/account/NAME/projects` | API token |
 | GitHub Actions | See below | Personal access token. Optional for public repositories, but recommended |
 
-Services are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services`. Tokens are encrypted so that only your Windows account on this computer can read them. On another computer they need to be entered again.
+Services are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services`. Tokens are encrypted so that only your Windows account on this computer can read them. On another computer they need to be entered again, and the list shows which ones.
 
 ### GitHub Actions
 Use one of these for the URL:
@@ -77,7 +79,7 @@ A fine-grained token needs the **Actions: Read-only** repository permission. For
 
 It shows the latest run of each active workflow on the default branch, for the 100 most recently pushed repositories. Skipped runs and pull requests from forks are left out, and so are repositories with no pushes for 90 days, which can be changed in Settings.
 
-GitHub limits the number of requests, so a repository with no new pushes or active runs is only checked every 15 minutes, or every hour without a token. Without a token only 60 requests an hour are allowed, so with many repositories it can take a few hours to load them all.
+GitHub limits the number of requests, so a repository with no new pushes or active runs is only checked every 15 minutes, or every hour without a token. Without a token only 60 requests an hour are allowed, so it is never checked more often than every 5 minutes unless you press F5, and with many repositories it can take a few hours to load them all.
 
 ## Building
 See [Requirements](#requirements) for what needs to be installed first.
@@ -88,10 +90,14 @@ See [Requirements](#requirements) for what needs to be installed first.
 
 Run `msbuild` from a Developer Command Prompt, or open `RadBuildStatus.sln` in Visual Studio, which restores the NuGet packages itself. The output is in `Bin\x64Release`.
 
+This also builds the tests, which don't use your settings or the internet. GitHub Actions runs them on every push to `master`:
+
+    Bin\Tests\x64Release\Tests.exe
+
 ## Releasing
 Push a tag with the date, such as `v261226`, or `v261226.1` for another one on the same day:
 
     git tag v261226
     git push origin v261226
 
-GitHub Actions sets the version of the app from the tag, builds it, and publishes the release.
+GitHub Actions sets the version of the app from the tag, builds and tests it, and publishes the release.

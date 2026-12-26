@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <microsoft.ui.xaml.window.h>
 #include <winrt/Windows.Globalization.NumberFormatting.h>
 
@@ -45,6 +46,19 @@ namespace
                 return box;
         }
         return nullptr;
+    }
+
+    // NumberBox only updates its value when it loses the focus, so read what has been typed
+    std::optional<int> ReadNumber(NumberBox const& box)
+    {
+        const auto input = FindTextBox(box);
+        const auto parser = box.NumberFormatter().try_as<winrt::Windows::Globalization::NumberFormatting::INumberParser>();
+        if (!input || !parser)
+            return {};
+        const auto value = parser.ParseDouble(Trim(std::wstring(input.Text())));
+        if (!value)
+            return {};
+        return static_cast<int>(std::clamp(value.Value(), box.Minimum(), box.Maximum()));
     }
 
     bool IsWebUrl(const std::wstring& url)
@@ -91,7 +105,7 @@ namespace winrt::RadBuildStatus::implementation
         const auto work = Microsoft::UI::Windowing::DisplayArea::GetFromWindowId(appWindow.Id(), Microsoft::UI::Windowing::DisplayAreaFallback::Nearest).WorkArea();
         const UINT dpi = GetDpiForWindow(hWnd);
         const int width = std::min<int>(MulDiv(680, dpi, USER_DEFAULT_SCREEN_DPI), work.Width);
-        const int height = std::min<int>(MulDiv(600, dpi, USER_DEFAULT_SCREEN_DPI), work.Height);
+        const int height = std::min<int>(MulDiv(650, dpi, USER_DEFAULT_SCREEN_DPI), work.Height);
         appWindow.MoveAndResize({ work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height });
 
         Closed([weak = get_weak()](auto&&, auto&&)
@@ -99,6 +113,12 @@ namespace winrt::RadBuildStatus::implementation
             if (const auto self = weak.get())
                 self->m_closed = true;
         });
+
+        m_options = LoadOptions();
+        StartupBox().IsChecked(m_options.startup);
+        IntervalBox().Minimum(MIN_INTERVAL);
+        IntervalBox().Maximum(MAX_INTERVAL);
+        IntervalBox().Value(m_options.interval);
 
         m_original = LoadServices();
         m_services = m_original;
@@ -130,6 +150,8 @@ namespace winrt::RadBuildStatus::implementation
         Service* const s = GetSelected();
         m_formIndex = s ? ServiceList().SelectedIndex() : -1;
         RemoveButton().IsEnabled(s != nullptr);
+        UpButton().IsEnabled(m_formIndex > 0);
+        DownButton().IsEnabled(s && m_formIndex + 1 < static_cast<int>(m_services.size()));
         Form().Visibility(s ? Visibility::Visible : Visibility::Collapsed);
         if (!s)
             return;
@@ -147,12 +169,13 @@ namespace winrt::RadBuildStatus::implementation
         TokenBox().Password(GetToken(*s));
         DaysBox().Value(std::nan(""));   // Discard any text, even if the value is the same
         DaysBox().Value(s->days);
-        UpdateType(s->type);
+        UpdateType(*s);
         m_updating = false;
     }
 
-    void SettingsWindow::UpdateType(ServiceType type)
+    void SettingsWindow::UpdateType(const Service& s)
     {
+        const ServiceType type = s.type;
         std::wstring hint;
         for (const auto& t : TYPES)
         {
@@ -164,22 +187,17 @@ namespace winrt::RadBuildStatus::implementation
         UrlHint().Text(hint);
 
         TokenBox().Visibility(type == ServiceType::JENKINS ? Visibility::Collapsed : Visibility::Visible);
-        TokenBox().PlaceholderText(type == ServiceType::GITHUB ? L"Recommended, as GitHub limits requests without one" : L"");
+        TokenBox().PlaceholderText(s.badToken ? L"Enter it again, as it can't be read on this computer" : type == ServiceType::GITHUB ? L"Recommended, as GitHub limits requests without one" : L"");
         DaysBox().Visibility(type == ServiceType::GITHUB ? Visibility::Visible : Visibility::Collapsed);
     }
 
-    // NumberBox only updates its value when it loses the focus, which can be after another service is selected
+    // The box can lose the focus after another service has been selected
     void SettingsWindow::CommitDays()
     {
         if (m_formIndex < 0 || m_formIndex >= static_cast<int>(m_services.size()) || m_services[m_formIndex].type != ServiceType::GITHUB)
             return;
-        const auto input = FindTextBox(DaysBox());
-        const auto parser = DaysBox().NumberFormatter().try_as<winrt::Windows::Globalization::NumberFormatting::INumberParser>();
-        if (!input || !parser)
-            return;
-        const auto value = parser.ParseDouble(Trim(std::wstring(input.Text())));
-        if (value)
-            m_services[m_formIndex].days = static_cast<int>(std::clamp(value.Value(), DaysBox().Minimum(), DaysBox().Maximum()));
+        if (const auto value = ReadNumber(DaysBox()))
+            m_services[m_formIndex].days = *value;
     }
 
     void SettingsWindow::ShowError(hstring const& message)
@@ -218,6 +236,32 @@ namespace winrt::RadBuildStatus::implementation
         UpdateForm();
     }
 
+    void SettingsWindow::MoveSelected(int offset)
+    {
+        const int from = ServiceList().SelectedIndex();
+        const int to = from + offset;
+        if (!GetSelected() || to < 0 || to >= static_cast<int>(m_services.size()))
+            return;
+
+        CommitDays();
+        std::swap(m_services[from], m_services[to]);
+        for (const int i : { from, to })
+            ServiceList().Items().GetAt(i).as<TextBlock>().Text(m_services[i].name);
+        m_formIndex = to;   // The form still shows the same service
+        ServiceList().SelectedIndex(to);
+        ServiceList().ScrollIntoView(ServiceList().SelectedItem());
+    }
+
+    void SettingsWindow::Up_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        MoveSelected(-1);
+    }
+
+    void SettingsWindow::Down_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        MoveSelected(1);
+    }
+
     void SettingsWindow::NameBox_TextChanged(IInspectable const&, TextChangedEventArgs const&)
     {
         Service* const s = GetSelected();
@@ -238,9 +282,10 @@ namespace winrt::RadBuildStatus::implementation
         s->type = TYPES[index].type;
         s->authorization.clear();
         s->token.clear();
+        s->badToken = false;
         TokenBox().Password(L"");
         ClearTest();
-        UpdateType(s->type);
+        UpdateType(*s);
     }
 
     void SettingsWindow::UrlBox_TextChanged(IInspectable const&, TextChangedEventArgs const&)
@@ -258,6 +303,8 @@ namespace winrt::RadBuildStatus::implementation
         if (m_updating || !s || GetToken(*s) == TokenBox().Password())
             return;
         GetToken(*s) = TokenBox().Password();
+        s->badToken = false;
+        UpdateType(*s);
         ClearTest();
     }
 
@@ -351,6 +398,12 @@ namespace winrt::RadBuildStatus::implementation
         try
         {
             SaveServices(m_original, m_services);
+
+            Options options = m_options;
+            options.startup = StartupBox().IsChecked().GetBoolean();
+            options.interval = ReadNumber(IntervalBox()).value_or(m_options.interval);
+            SaveOptions(m_options, options);
+            m_options = options;
         }
         catch (const std::exception& e)
         {

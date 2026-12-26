@@ -1,6 +1,7 @@
 #include "Job.h"
 #include <wininet.h>
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <ctime>
@@ -20,6 +21,12 @@ using json = nlohmann::json;
 
 namespace
 {
+
+    constexpr const char* BAD_TOKEN = "The token can't be read on this computer. Enter it again in Settings.";
+    // Without a token there are only enough requests to list the repositories this often
+    constexpr int MIN_MINUTES_NO_TOKEN = 5;
+
+    std::atomic<int> s_refreshInterval = 5; // Minutes
 
     struct HttpError : public std::runtime_error
     {
@@ -202,6 +209,7 @@ namespace
         {
             m_headers = GetHeaders(s);
             m_interval = s.token.empty() ? 60 : 15;
+            m_refreshInterval = s.token.empty() ? (std::max)(MIN_MINUTES_NO_TOKEN, s_refreshInterval.load()) : s_refreshInterval.load();
 
             std::wstring error; // For the whole account
             try
@@ -357,7 +365,7 @@ namespace
         int GetRefreshesLeft() const
         {
             const int64_t seconds = m_limit.reset - _time64(nullptr);
-            return seconds > 0 ? static_cast<int>(seconds / (5 * 60)) + 1 : 1;
+            return seconds > 0 ? static_cast<int>(seconds / (m_refreshInterval * 60LL)) + 1 : 1;
         }
 
         // Requests that can be used now, leaving enough to list the repositories for the rest of the period
@@ -604,6 +612,7 @@ namespace
 
         std::map<std::tstring, std::tstring> m_headers;
         ULONGLONG m_interval = 60;  // Minutes between checks of a repository that doesn't seem to have changed
+        int m_refreshInterval = 5;  // Minutes between calls to GetJobs
         RequestLimit m_limit;
         std::map<std::string, Repo> m_repos;    // By API url
         std::map<std::string, int> m_names;     // Number of repositories with each name
@@ -629,6 +638,9 @@ std::vector<Job> GetJobs(const Service& s)
     std::vector<Job> jobs;
     try
     {
+        if (s.badToken)
+            throw std::runtime_error(BAD_TOKEN);
+
         switch (s.type)
         {
         case ServiceType::JENKINS:
@@ -881,6 +893,11 @@ std::vector<Job> GetJobs(const Service& s)
     return jobs;
 }
 
+void SetRefreshInterval(int minutes)
+{
+    s_refreshInterval = minutes;
+}
+
 // WinError messages start with the function and code: "function -> 0x00000000 message"
 static std::wstring RemoveContext(const std::wstring& msg)
 {
@@ -893,6 +910,8 @@ TestResult TestService(const Service& s)
 {
     try
     {
+        if (s.badToken)
+            throw std::runtime_error(BAD_TOKEN);
         if (s.type == ServiceType::GITHUB)
             return GitHub::Test(s);
 

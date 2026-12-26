@@ -14,9 +14,10 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="200" />
+            <ColumnDefinition Width="230" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
@@ -32,6 +33,12 @@
             <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
                 <Button x:Name="AddButton" Content="Add" Click="Add_Click" />
                 <Button x:Name="RemoveButton" Content="Remove" Click="Remove_Click" />
+                <Button x:Name="UpButton" Padding="8" AutomationProperties.Name="Move up" ToolTipService.ToolTip="Move up" Click="Up_Click">
+                    <FontIcon Glyph="&#xE74A;" FontSize="14" />
+                </Button>
+                <Button x:Name="DownButton" Padding="8" AutomationProperties.Name="Move down" ToolTipService.ToolTip="Move down" Click="Down_Click">
+                    <FontIcon Glyph="&#xE74B;" FontSize="14" />
+                </Button>
             </StackPanel>
         </Grid>
 
@@ -60,9 +67,24 @@
             </StackPanel>
         </ScrollViewer>
 
-        <InfoBar x:Name="ErrorBar" Grid.Row="1" Grid.ColumnSpan="2" Severity="Error" />
+        <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnSpacing="8" Padding="0,12,0,0"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <CheckBox x:Name="StartupBox" Content="Start with Windows" />
+            <TextBlock Grid.Column="1" Text="Check every" VerticalAlignment="Center" />
+            <NumberBox x:Name="IntervalBox" Grid.Column="2" Width="130" AutomationProperties.Name="Minutes between checks"
+                       SpinButtonPlacementMode="Inline" />
+            <TextBlock Grid.Column="3" Text="minutes" VerticalAlignment="Center" />
+        </Grid>
 
-        <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <InfoBar x:Name="ErrorBar" Grid.Row="2" Grid.ColumnSpan="2" Severity="Error" />
+
+        <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <Button Content="Save" MinWidth="96" Style="{StaticResource AccentButtonStyle}" Click="Save_Click" />
             <Button Content="Cancel" MinWidth="96" Click="Cancel_Click">
                 <Button.KeyboardAccelerators>

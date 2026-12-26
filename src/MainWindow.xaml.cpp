@@ -14,6 +14,7 @@
 #include <shellapi.h>
 #include <microsoft.ui.xaml.window.h>
 
+#include "Options.h"
 #include "Services.h"
 #include "SettingsWindow.xaml.h"
 #include "Rad/Format.h"
@@ -173,6 +174,8 @@ namespace winrt::RadBuildStatus::implementation
         });
 
         LoadPosition();
+        m_failuresOnly = LoadFailuresOnly();
+        ApplyFailuresOnly();
         ReloadServices();
 
         check_bool(SetWindowSubclass(m_hWnd, SubclassProc, 0, reinterpret_cast<DWORD_PTR>(this)));
@@ -180,13 +183,12 @@ namespace winrt::RadBuildStatus::implementation
         m_trayIcon.HandleMessage(m_hWnd, WM_CREATE, 0, 0);
 
         m_timer = DispatcherQueue().CreateTimer();
-        m_timer.Interval(std::chrono::minutes(5));
         m_timer.Tick([weak = get_weak()](auto&&, auto&&)
         {
             if (const auto self = weak.get())
-                self->Refresh();
+                self->Refresh(true);
         });
-        m_timer.Start();
+        ApplyOptions();
 
         // Collects the changes from services that finish loading at about the same time
         m_notifyTimer = DispatcherQueue().CreateTimer();
@@ -369,6 +371,7 @@ namespace winrt::RadBuildStatus::implementation
         // Forget any refresh in progress
         ++m_generation;
         m_refreshing.clear();
+        m_refreshed.clear();
         RefreshProgress().Visibility(Visibility::Collapsed);
 
         UpdateList();
@@ -387,6 +390,7 @@ namespace winrt::RadBuildStatus::implementation
                 const auto self = weak.get();
                 if (self && !self->m_closed)
                 {
+                    self->ApplyOptions();
                     self->ReloadServices();
                     self->Refresh();
                 }
@@ -506,18 +510,49 @@ namespace winrt::RadBuildStatus::implementation
         m_aboutOpen = false;
     }
 
-    void MainWindow::Refresh()
+    void MainWindow::ApplyOptions()
+    {
+        m_interval = LoadOptions().interval;
+        SetRefreshInterval(m_interval);
+        m_timer.Stop();
+        m_timer.Interval(std::chrono::minutes(m_interval));
+        m_timer.Start();
+    }
+
+    void MainWindow::ApplyFailuresOnly()
+    {
+        FailuresItem().IsChecked(m_failuresOnly);
+        Title(m_failuresOnly ? hstring(APP_NAME) + L" - Failures only" : hstring(APP_NAME));
+    }
+
+    bool MainWindow::IsShown(const Job& j) const
+    {
+        return !m_failuresOnly || (!IsIgnored(j) && (j.iIcon == IDI_ICON_ERROR || j.iIcon == IDI_MAIN));
+    }
+
+    void MainWindow::Refresh(bool scheduled)
     {
         if (m_closed || m_services.empty())
             return;
 
-        RefreshProgress().Visibility(Visibility::Visible);
         for (const Service& s : m_services)
         {
+            // Without a token GitHub doesn't allow enough requests to check more often than this. Allow for the timer being a little early.
+            constexpr ULONGLONG MIN_GITHUB_MS = 5 * 60 * 1000 - 10 * 1000;
+            const ULONGLONG now = GetTickCount64();
+            const auto last = m_refreshed.find(s.iGroupId);
+            if (scheduled && s.type == ServiceType::GITHUB && s.token.empty() && last != m_refreshed.end() && now - last->second < MIN_GITHUB_MS)
+                continue;
+
             // One that is stuck must not stop the others
             if (m_refreshing.insert(s.iGroupId).second)
+            {
+                m_refreshed[s.iGroupId] = now;
                 RefreshService(s);
+            }
         }
+        if (!m_refreshing.empty())
+            RefreshProgress().Visibility(Visibility::Visible);
     }
 
     // Each service is loaded separately so that a slow one doesn't hold up the others
@@ -682,7 +717,7 @@ namespace winrt::RadBuildStatus::implementation
             {
                 for (const Job& j : jobs)
                 {
-                    if (j.iGroupId == g)
+                    if (j.iGroupId == g && IsShown(j))
                         newItems.push_back(make<JobItem>(j, IsIgnored(j), GetIcon(j.iIcon)));
                 }
             }
@@ -939,14 +974,14 @@ namespace winrt::RadBuildStatus::implementation
                 SaveIgnored(key, names);
             }
         }
-        m_ignoreChanged = true; // Continued in ItemMenu_Closed
+        m_listChanged = true; // Continued in ItemMenu_Closed
     }
 
     void MainWindow::ItemMenu_Closed(IInspectable const&, IInspectable const&)
     {
-        if (!m_ignoreChanged)
+        if (!m_listChanged)
             return;
-        m_ignoreChanged = false;
+        m_listChanged = false;
 
         // Queued so that the menu has returned the focus to the row before the row is replaced
         DispatcherQueue().TryEnqueue([strong = get_strong()]
@@ -956,6 +991,14 @@ namespace winrt::RadBuildStatus::implementation
             strong->UpdateList();
             strong->UpdateIcon();
         });
+    }
+
+    void MainWindow::Failures_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        m_failuresOnly = FailuresItem().IsChecked();
+        SaveFailuresOnly(m_failuresOnly);
+        ApplyFailuresOnly();
+        m_listChanged = true;   // Continued in ItemMenu_Closed
     }
 
     void MainWindow::Settings_Click(IInspectable const&, RoutedEventArgs const&)

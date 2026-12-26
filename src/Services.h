@@ -5,7 +5,10 @@
 
 #include "Job.h"
 
-constexpr LPCWSTR REG_KEY = L"SOFTWARE\\RadSoft\\RadBuildStatus";
+#ifndef REG_ROOT    // The tests use another one
+#define REG_ROOT L"SOFTWARE\\RadSoft\\RadBuildStatus"
+#endif
+constexpr LPCWSTR REG_KEY = REG_ROOT;
 
 // The value that holds the credentials depends on the type
 std::wstring& GetToken(Service& s);
