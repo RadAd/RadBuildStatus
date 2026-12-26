@@ -205,6 +205,19 @@
     <Import Project="packages\Microsoft.Web.WebView2.1.0.3719.77\build\native\Microsoft.Web.WebView2.targets" Condition="Exists('packages\Microsoft.Web.WebView2.1.0.3719.77\build\native\Microsoft.Web.WebView2.targets')" />
     <Import Project="packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets" Condition="Exists('packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets')" />
   </ImportGroup>
+  <!-- So that the Visual C++ Redistributable doesn't have to be installed. Microsoft allows these to be copied beside the app. -->
+  <Target Name="CopyVCRuntime" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <_VCRedistPlatformDir>$(VCToolsRedistInstallDir)$(PlatformTarget)</_VCRedistPlatformDir>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_VCRedistPlatformDir)')">
+      <_VCRuntimeFolder Include="$([System.IO.Directory]::GetDirectories('$(_VCRedistPlatformDir)', 'Microsoft.VC*.CRT'))" />
+      <_VCRuntimeDll Include="%(_VCRuntimeFolder.Identity)\msvcp140.dll;%(_VCRuntimeFolder.Identity)\vcruntime140.dll;%(_VCRuntimeFolder.Identity)\vcruntime140_1.dll" />
+      <_VCRuntimeDll Remove="@(_VCRuntimeDll)" Condition="!Exists('%(Identity)')" />
+    </ItemGroup>
+    <Error Condition="'@(_VCRuntimeDll)' == ''" Text="The Visual C++ runtime wasn't found under $(_VCRedistPlatformDir)." />
+    <Copy SourceFiles="@(_VCRuntimeDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <PropertyGroup>
       <ErrorText>This project references NuGet package(s) that are missing on this computer. Use NuGet Package Restore to download them. The missing file is {0}.</ErrorText>

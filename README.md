@@ -27,9 +27,8 @@ To run:
 
 + Windows 10 version 1809 or later
 + [Windows App Runtime 2](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads)
-+ [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
 
-Install the x64 or x86 versions to match the version of RadBuildStatus.
+The installer offers to install the runtime if it is missing. Otherwise, install the x64 or x86 version to match the version of RadBuildStatus.
 
 To build:
 
@@ -41,7 +40,10 @@ To build:
 The last two are downloaded when following the steps in [Building](#building).
 
 ## Installing
-Download `RadBuildStatus-x64.zip` or `RadBuildStatus-x86.zip` from the latest [release](https://github.com/RadAd/RadBuildStatus/releases/latest) and extract it, or the latest [build](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml?query=branch%3Amaster) of `master`: open the newest run and choose `RadBuildStatus-x64` or `RadBuildStatus-x86` under Artifacts. You need to be signed in to GitHub to download a build.
+Download `RadBuildStatus-x64-setup.exe` from the latest [release](https://github.com/RadAd/RadBuildStatus/releases/latest), or `RadBuildStatus-x86-setup.exe` for 32-bit Windows, and run it. It installs for the current user, so it doesn't need an administrator. To upgrade, run the newer one. Uninstalling keeps your services in the registry.
+
+### Without the installer
+Download `RadBuildStatus-x64.zip` or `RadBuildStatus-x86.zip` from the release and extract it, or the latest [build](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml?query=branch%3Amaster) of `master`: open the newest run and choose `RadBuildStatus-x64` or `RadBuildStatus-x86` under Artifacts. You need to be signed in to GitHub to download a build.
 
 Keep all of the files together, as `RadBuildStatus.exe` needs the others beside it.
 
@@ -94,10 +96,17 @@ This also builds the tests, which don't use your settings or the internet. GitHu
 
     Bin\Tests\x64Release\Tests.exe
 
+### Installer
+The installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later. After building Release:
+
+    ISCC.exe installer\RadBuildStatus.iss /DPlatform=x64
+
+This creates `Bin\Installer\RadBuildStatus-x64-setup.exe`.
+
 ## Releasing
 Push a tag with the date, such as `v261226`, or `v261226.1` for another one on the same day:
 
     git tag v261226
     git push origin v261226
 
-GitHub Actions sets the version of the app from the tag, builds and tests it, and publishes the release.
+GitHub Actions sets the version of the app from the tag, builds and tests it, and publishes the release with the installers and zips.
