@@ -58,11 +58,11 @@ IDI_ICON_OK             ICON                    "res\\StatusOK.ico"
 
 IDI_ICON_ERROR          ICON                    "res\\StatusCriticalError.ico"
 
-IDI_ICON_RUN            ICON                    "res\\StatusRun.ico"
+IDI_ICON_RUN            ICON                    "res\\StatusRun_amber.ico"
 
-IDI_ICON_PENDING        ICON                    "res\\StatusPending.ico"
+IDI_ICON_PENDING        ICON                    "res\\Time.ico"
 
-IDI_ICON_CANCELLED      ICON                    "res\\StatusRun_grey.ico"
+IDI_ICON_CANCELLED      ICON                    "res\\StatusStop_grey.ico"
 
 
 /////////////////////////////////////////////////////////////////////////////

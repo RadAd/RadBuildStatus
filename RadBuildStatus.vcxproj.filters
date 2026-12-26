@@ -123,6 +123,9 @@
     <Image Include="res\StatusPause_grey.ico">
       <Filter>Resources</Filter>
     </Image>
+    <Image Include="res\StatusRun_amber.ico">
+      <Filter>Resources</Filter>
+    </Image>
     <Image Include="res\StatusRun_grey.ico">
       <Filter>Resources</Filter>
     </Image>
