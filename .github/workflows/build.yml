@@ -1,0 +1,52 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.configuration }} ${{ matrix.platform }}
+    runs-on: windows-2025  # Has Visual Studio 2026, for the v145 toolset
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { configuration: Release, platform: x64, output: x64Release }
+          - { configuration: Release, platform: x86, output: Win32Release }
+          - { configuration: Debug, platform: x64, output: x64Debug }
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - uses: microsoft/setup-msbuild@v3
+
+      - name: Restore packages
+        run: msbuild RadBuildStatus.sln -t:Restore -p:RestorePackagesConfig=true -p:Configuration=${{ matrix.configuration }} -p:Platform=${{ matrix.platform }} -v:minimal
+
+      - name: Build
+        run: msbuild RadBuildStatus.sln -m -p:Configuration=${{ matrix.configuration }} -p:Platform=${{ matrix.platform }} -v:minimal
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.configuration == 'Release'
+        with:
+          name: RadBuildStatus-${{ matrix.platform }}
+          path: |
+            Bin/${{ matrix.output }}
+            !Bin/${{ matrix.output }}/**/*.exp
+            !Bin/${{ matrix.output }}/**/*.lib
+            !Bin/${{ matrix.output }}/**/*.pdb
+            !Bin/${{ matrix.output }}/**/*.winmd
+          if-no-files-found: error

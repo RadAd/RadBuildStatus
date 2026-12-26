@@ -8,6 +8,7 @@ Monitor C/I build status
 [![Downloads](https://img.shields.io/github/downloads/RadAd/RadBuildStatus/total.svg)](https://github.com/RadAd/RadBuildStatus/releases/latest)
 [![Releases](https://img.shields.io/github/release/RadAd/RadBuildStatus.svg)](https://github.com/RadAd/RadBuildStatus/releases/latest)
 [![commits-since](https://img.shields.io/github/commits-since/RadAd/RadBuildStatus/latest.svg)](commits/master)
+[![Build](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml)
 [![Build](https://img.shields.io/appveyor/ci/RadAd/RadBuildStatus.svg)](https://ci.appveyor.com/project/RadAd/RadBuildStatus)
 
 
@@ -18,7 +19,7 @@ Monitor C/I build status
 + [Windows App SDK 2.7](https://learn.microsoft.com/windows/apps/windows-app-sdk/) (WinUI 3)
 
 ## Building
-Requires Visual Studio 2022 or later with the C++ desktop workload and a Windows 10/11 SDK.
+Requires Visual Studio 2026 or later with the C++ desktop workload and a Windows 10/11 SDK.
 NuGet packages are restored by Visual Studio, or on the command line with:
 
     msbuild RadBuildStatus.sln -restore -p:RestorePackagesConfig=true -p:Configuration=Release -p:Platform=x64
