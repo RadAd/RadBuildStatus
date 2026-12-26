@@ -1,55 +1,89 @@
-<!-- ![Icon](res/RadBuildStatus.ico) RadBuildStatus -->
-<img src="res/RadBuildStatus.ico" width=32/> RadBuildStatus
+<img src="res/RadBuildStatus.ico" width="32"/> RadBuildStatus
 ==========
 
-Monitor C/I build status
+Shows the status of your CI builds in the Windows notification area.
 
-![Windows](https://img.shields.io/badge/platform-Windows-blue.svg)
+[![Build](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml)
 [![Downloads](https://img.shields.io/github/downloads/RadAd/RadBuildStatus/total.svg)](https://github.com/RadAd/RadBuildStatus/releases/latest)
 [![Releases](https://img.shields.io/github/release/RadAd/RadBuildStatus.svg)](https://github.com/RadAd/RadBuildStatus/releases/latest)
-[![commits-since](https://img.shields.io/github/commits-since/RadAd/RadBuildStatus/latest.svg)](commits/master)
-[![Build](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml)
-[![Build](https://img.shields.io/appveyor/ci/RadAd/RadBuildStatus.svg)](https://ci.appveyor.com/project/RadAd/RadBuildStatus)
-
+[![commits-since](https://img.shields.io/github/commits-since/RadAd/RadBuildStatus/latest.svg)](https://github.com/RadAd/RadBuildStatus/commits/master)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white)
+![Architectures](https://img.shields.io/badge/arch-x64%20%7C%20x86-2F5C8F)
+[![Visual Studio 2026](https://img.shields.io/badge/Visual%20Studio-2026-5C2D91)](#requirements)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
+![WinUI 3](https://img.shields.io/badge/WinUI%203-Windows%20App%20SDK%202.7-5B7CFA)
 
 ![Screenshot](docs/RadBuildStatus.png)
 
-## Dependencies
-+ [![json v3.12.0](https://img.shields.io/badge/json-v3.12.0-blue)](https://github.com/nlohmann/json) [![json Release](https://img.shields.io/github/v/release/nlohmann/json?label=Latest)](https://github.com/nlohmann/json/releases) [![commits-since](https://img.shields.io/github/commits-since/nlohmann/json/v3.12.0)](https://github.com/nlohmann/json/commits/master/)
+## Features
++ Watches Jenkins, GitLab, Appveyor and GitHub Actions together
++ The notification icon shows the most important status, and pointing at it shows a summary
++ Notifies you when a build fails or is fixed
++ Can ignore the builds you don't care about
++ Encrypts your access tokens
+
+## Requirements
+To run:
+
++ Windows 10 version 1809 or later
++ [Windows App Runtime 2](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads)
++ [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
+
+Install the x64 or x86 versions to match the version of RadBuildStatus.
+
+To build:
+
++ Visual Studio 2026 with the **Desktop development with C++** workload
++ Windows 10 or 11 SDK
 + [Windows App SDK 2.7](https://learn.microsoft.com/windows/apps/windows-app-sdk/) (WinUI 3)
++ [![json v3.12.0](https://img.shields.io/badge/json-v3.12.0-blue)](https://github.com/nlohmann/json) [![json Release](https://img.shields.io/github/v/release/nlohmann/json?label=Latest)](https://github.com/nlohmann/json/releases) [![commits-since](https://img.shields.io/github/commits-since/nlohmann/json/v3.12.0)](https://github.com/nlohmann/json/commits/master/)
 
-## Building
-Requires Visual Studio 2026 or later with the C++ desktop workload and a Windows 10/11 SDK.
-NuGet packages are restored by Visual Studio, or on the command line with:
-
-    msbuild RadBuildStatus.sln -restore -p:RestorePackagesConfig=true -p:Configuration=Release -p:Platform=x64
+The last two are downloaded when following the steps in [Building](#building).
 
 ## Installing
-Requires Windows 10 1809 or later and the [Windows App Runtime 2](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads).
-`RadBuildStatus.exe` needs the other files from the output folder (`RadBuildStatus.pri`, `src\*.xbf` and the DLLs) beside it.
+Download a [release](https://github.com/RadAd/RadBuildStatus/releases/latest), or the latest [build](https://github.com/RadAd/RadBuildStatus/actions/workflows/build.yml?query=branch%3Amaster) of `master`: open the newest run and choose `RadBuildStatus-x64` or `RadBuildStatus-x86` under Artifacts. You need to be signed in to GitHub to download a build.
 
-## Supports:
- + Jenkins
- + Gitlab
- + Appveyor
- + GitHub Actions
+Keep all of the files together, as `RadBuildStatus.exe` needs the others beside it.
 
-Add services with **Settings...** in the menu of the notification icon or the list.
-They are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services`. Tokens are encrypted so that only your Windows account on this computer can read them, so they need to be entered again on another one.
+## Using
+RadBuildStatus starts in the notification area. Double click the icon to show the list of builds, or right click it for the menu. Closing the list leaves it running, so use **Exit** in the menu to quit.
 
-A notification is shown when a build fails or is fixed. Click it to open the build. To stop them for a build, right click it in the list and choose **Ignore**.
+Builds are checked every 5 minutes. Press F5 in the list to check now.
+
+Double click a build to open it in your browser. To stop a build affecting the icon and showing notifications, right click it and choose **Ignore**.
+
+## Adding services
+Choose **Settings...** in the menu of the icon or the list, then **Add**.
+
+| Type | URL | Token |
+|---|---|---|
+| Jenkins | `https://SERVER/api/json` | Not supported, so it must be readable without signing in |
+| GitLab | `https://SERVER/api/v4/projects/ID/pipelines` | Personal access token with the `read_api` scope. Optional for public projects |
+| Appveyor | `https://ci.appveyor.com/api/account/NAME/projects` | API token |
+| GitHub Actions | See below | Personal access token. Optional for public repositories, but recommended |
+
+Services are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\RadSoft\RadBuildStatus\Services`. Tokens are encrypted so that only your Windows account on this computer can read them. On another computer they need to be entered again.
 
 ### GitHub Actions
-In Settings, add a service of type GitHub Actions. Its registry values are:
+Use one of these for the URL:
 
-| Name | Type | Value |
-|---|---|---|
-| `type` | String | `github` |
-| `name` | String | Title to show |
-| `url` | String | `https://api.github.com/users/NAME/repos` for a user's public repositories, `https://api.github.com/orgs/NAME/repos` for an organisation, or `https://api.github.com/user/repos` for everything the token can access |
-| `token` | Binary | Encrypted by the app. If it is added by hand as a String then it is encrypted the next time the app starts. Personal access token with read access to Actions. Optional for public repositories |
-| `days` | DWORD | Skip repositories with nothing pushed for this many days. Optional, default 90 |
+| URL | Repositories |
+|---|---|
+| `https://api.github.com/users/NAME/repos` | A user's public repositories |
+| `https://api.github.com/orgs/NAME/repos` | An organisation's repositories |
+| `https://api.github.com/user/repos` | Everything the token can access, including private repositories |
 
-It shows the latest run of each active workflow on the default branch, for the 100 most recently pushed repositories. Skipped runs and pull requests from forks are left out.
+A fine-grained token needs the **Actions: Read-only** repository permission. For public repositories only, choose public repository access and it doesn't need any permissions.
+
+It shows the latest run of each active workflow on the default branch, for the 100 most recently pushed repositories. Skipped runs and pull requests from forks are left out, and so are repositories with no pushes for 90 days, which can be changed in Settings.
 
 GitHub limits the number of requests, so a repository with no new pushes or active runs is only checked every 15 minutes, or every hour without a token. Without a token only 60 requests an hour are allowed, so with many repositories it can take a few hours to load them all.
+
+## Building
+See [Requirements](#requirements) for what needs to be installed first.
+
+    git clone --recurse-submodules https://github.com/RadAd/RadBuildStatus
+    cd RadBuildStatus
+    msbuild RadBuildStatus.sln -restore -p:RestorePackagesConfig=true -p:Configuration=Release -p:Platform=x64
+
+Run `msbuild` from a Developer Command Prompt, or open `RadBuildStatus.sln` in Visual Studio, which restores the NuGet packages itself. The output is in `Bin\x64Release`.
