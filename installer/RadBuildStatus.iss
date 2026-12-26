@@ -117,9 +117,14 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 ; The same as Start with Windows in the app's settings (src\Options.cpp). Removed in [Code].
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; \
     ValueData: """{app}\{#AppExe}"""; Tasks: startup startupupgrade
+; It may have been turned off in Task Manager
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "{#AppName}"; \
+    Flags: deletevalue; Tasks: startup startupupgrade
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+; A silent upgrade starts it again if it was running
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: IsRestartNeeded
 
 [Code]
 const
@@ -135,6 +140,7 @@ const
   RuntimeUnknown = 2;
 
 var
+  AppClosed: Boolean;         // It was running, and has been closed
   DownloadPage: TDownloadWizardPage;
   RuntimeState: Integer;      // 0 not checked yet, 1 installed, 2 missing
   RuntimeDownloaded: Boolean; // So that going Back and clicking Install again doesn't download it twice
@@ -201,7 +207,10 @@ begin
     Result := WaitForSingleObject(Process, 10000) = 0;
     CloseHandle(Process);
     if Result then
+    begin
+      AppClosed := True;
       Process := PostExit(Exe);   // In case it was started more than once
+    end;
   end;
 end;
 
@@ -216,10 +225,23 @@ begin
   Result := RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppGuid}}_is1');
 end;
 
+// Whether it has been turned off in Task Manager
+function IsTurnedOff: Boolean;
+var
+  Data: AnsiString;
+begin
+  Result := RegQueryBinaryValue(HKCU, ApprovedKey, '{#AppName}', Data) and (Length(Data) > 0) and (Ord(Data[1]) and 1 <> 0);
+end;
+
 // Whether this copy already starts with Windows
 function HasStartup: Boolean;
 begin
-  Result := CompareText(GetStartup, '"' + AddBackslash(WizardDirValue) + '{#AppExe}"') = 0;
+  Result := (CompareText(GetStartup, '"' + AddBackslash(WizardDirValue) + '{#AppExe}"') = 0) and not IsTurnedOff;
+end;
+
+function IsRestartNeeded: Boolean;
+begin
+  Result := WizardSilent and AppClosed;
 end;
 
 // Whether Windows itself can add the runtime to an app that isn't packaged (Windows 11 24H2 and later).
@@ -346,7 +368,13 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep <> usUninstall then
     exit;
-  CloseApp(ExpandConstant('{app}\{#AppExe}'));
+  // Nothing has been removed yet. A silent uninstall gives up.
+  while not CloseApp(ExpandConstant('{app}\{#AppExe}')) do
+  begin
+    if SuppressibleMsgBox('{#AppName} is running and could not be closed. Exit it from the menu of its notification icon, then try again.',
+                          mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+      Abort;
+  end;
   // It may have been set by the app rather than by Setup. Another copy's is left alone.
   if CompareText(GetStartup, ExpandConstant('"{app}\{#AppExe}"')) = 0 then
   begin
